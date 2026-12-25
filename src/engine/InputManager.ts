@@ -1,19 +1,21 @@
+import { goFullscreen, TOUCH } from './device';
 import { browserStore, SaveStore, type Progress, type Settings } from './SaveStore';
 
 export type Action =
-  | 'attack' | 'guard' | 'wave' | 'dash' | 'swords' | 'jump' | 'dodge' | 'lock' | 'interact' | 'potion' | 'cultivate' | 'pause'
+  | 'attack' | 'guard' | 'wave' | 'dash' | 'swords' | 'jump' | 'dodge' | 'lock' | 'interact' | 'potion' | 'meditate' | 'talisman' | 'thunder' | 'array' | 'fly' | 'dharma' | 'palm' | 'domain' | 'cultivate' | 'pause' | 'cheat'
   | 'el1' | 'el2' | 'el3' | 'el4' | 'el5' | 'targetNext';
-type Held = 'forward' | 'back' | 'left' | 'right' | 'guard' | 'sprint';
+type Held = 'forward' | 'back' | 'left' | 'right' | 'guard' | 'sprint' | 'up';
 
 /** Dùng event.code (vị trí phím) nên bộ gõ Telex/Unikey hay bố cục phím khác không làm hỏng điều khiển. */
 const PRESS: Record<string, Action> = {
   KeyQ: 'wave', KeyE: 'dash', KeyR: 'swords', Space: 'jump', ShiftLeft: 'dodge', ShiftRight: 'dodge', Tab: 'lock',
-  KeyF: 'interact', KeyG: 'potion', KeyC: 'cultivate', Escape: 'pause', KeyP: 'pause', KeyV: 'guard', KeyJ: 'attack', KeyX: 'targetNext',
+  KeyF: 'interact', KeyG: 'potion', KeyT: 'meditate', KeyC: 'cultivate', Escape: 'pause', KeyP: 'pause', KeyK: 'cheat', KeyV: 'guard', KeyJ: 'attack', Backquote: 'targetNext',
+  KeyX: 'talisman', KeyZ: 'thunder', KeyB: 'array', KeyH: 'fly', KeyN: 'dharma', KeyY: 'palm', KeyU: 'domain',
   Digit1: 'el1', Digit2: 'el2', Digit3: 'el3', Digit4: 'el4', Digit5: 'el5',
 };
 const HOLD: Record<string, Held> = {
   KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  KeyV: 'guard', ShiftLeft: 'sprint', ShiftRight: 'sprint',
+  Space: 'up', KeyV: 'guard', ShiftLeft: 'sprint', ShiftRight: 'sprint',
 };
 /** Nhấn sớm tối đa chừng này giây vẫn được nhận, nên nối chiêu không cần canh từng khung hình. */
 const BUFFER = 0.28;
@@ -25,6 +27,11 @@ export class InputManager {
   /** Hướng đang giữ đúng lúc nhấn, để nhấn nhanh hoặc nhấn sớm vẫn ra đúng biến chiêu. */
   private readonly aim = new Map<Action, { f: number; r: number }>();
   private mouseGuard = false;
+  /** Cần gạt ảo: hướng đơn vị, hoặc 0. */
+  private readonly stick = { f: 0, r: 0, sprint: false };
+  private readonly touch = { guard: false, up: false, attack: false };
+  /** Đòn đánh đang chờ là do giữ nút sinh ra, không phải do bấm. */
+  private fed = false;
   private lookX = 0;
   private lookY = 0;
   private wantLock = false;
@@ -32,7 +39,7 @@ export class InputManager {
   active = false;
   sensitivity = 1;
   /** Phím giao diện (Esc, C) xử lý ngay cả khi mô phỏng đang dừng. */
-  onUiAction: (a: 'pause' | 'cultivate') => void = () => {};
+  onUiAction: (a: 'pause' | 'cultivate' | 'cheat') => void = () => {};
   /** Người chơi bấm Esc khi đang khóa chuột: trình duyệt nuốt phím, chỉ báo qua pointerlockchange. */
   onLockLost: () => void = () => {};
 
@@ -49,7 +56,7 @@ export class InputManager {
     });
     window.addEventListener('blur', () => { this.held.clear(); this.mouseGuard = false; this.clear(); });
     canvas.addEventListener('mousedown', (e) => {
-      if (!this.active) return;
+      if (!this.active || TOUCH) return;
       e.preventDefault();
       if (!this.locked) this.requestLock();
       if (e.button === 0) this.press('attack');
@@ -79,6 +86,7 @@ export class InputManager {
 
   get locked(): boolean { return document.pointerLockElement === this.canvas; }
   requestLock(): void {
+    if (TOUCH) { goFullscreen(); return; }
     if (this.locked || !this.canvas.requestPointerLock) return;
     // Có thể bị từ chối (vừa nhấn Esc xong, trong iframe...). Game vẫn chơi được, click lần sau sẽ thử lại.
     try {
@@ -98,12 +106,24 @@ export class InputManager {
     if (e.code === 'Tab' || (this.active && (a || HOLD[e.code]))) e.preventDefault();
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     this.held.add(e.code);
-    if (a === 'pause' || a === 'cultivate') { this.onUiAction(a); return; }
+    // Hộp mật lệnh lấy tiêu điểm ngay, phải chặn để chữ K không rơi vào ô nhập
+    if (a === 'cheat') e.preventDefault();
+    if (a === 'pause' || a === 'cultivate' || a === 'cheat') { this.onUiAction(a); return; }
     if (a && this.active) this.press(a);
   }
-  press(a: Action): void { this.buffer.set(a, BUFFER); this.aim.set(a, this.direction()); }
+  press(a: Action): void {
+    if (a === 'attack') this.fed = false;
+    else if (a === 'dodge' || a === 'jump' || a === 'guard') this.dropFed();
+    this.buffer.set(a, BUFFER); this.aim.set(a, this.direction());
+  }
+  /** Bỏ nhát chém tự nối còn chờ, để rời nút Chém sang Né hay Nhảy không ra nhầm biến chiêu. */
+  private dropFed(): void { if (this.fed) { this.buffer.delete('attack'); this.fed = false; } }
+  setStick(f: number, r: number, sprint: boolean): void { this.stick.f = f; this.stick.r = r; this.stick.sprint = sprint; }
+  setTouch(h: 'guard' | 'up' | 'attack', on: boolean): void { this.touch[h] = on; if (h === 'attack' && !on) this.dropFed(); }
+  addLook(dx: number, dy: number): void { if (this.active) { this.lookX += dx; this.lookY += dy; } }
   /** Hướng di chuyển đang giữ: f tiến/lùi, r phải/trái. */
   direction(): { f: number; r: number } {
+    if (this.active && (this.stick.f || this.stick.r)) return { f: this.stick.f, r: this.stick.r };
     return { f: (this.isHeld('forward') ? 1 : 0) - (this.isHeld('back') ? 1 : 0), r: (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0) };
   }
   /** Hướng lúc nhấn phím a. */
@@ -112,13 +132,15 @@ export class InputManager {
   consume(a: Action): boolean { return this.buffer.delete(a); }
   peek(a: Action): boolean { return this.buffer.has(a); }
   tick(dt: number): void {
+    // Giữ nút Chém thì tự nối đòn, đỡ phải gõ liên tục trên màn hình
+    if (this.active && this.touch.attack && !this.buffer.has('attack')) { this.press('attack'); this.fed = true; }
     for (const [a, t] of this.buffer) {
       if (t - dt <= 0) this.buffer.delete(a); else this.buffer.set(a, t - dt);
     }
   }
   isHeld(h: Held): boolean {
     if (!this.active) return false;
-    if (h === 'guard' && this.mouseGuard) return true;
+    if (h === 'guard' && (this.mouseGuard || this.touch.guard) || h === 'up' && this.touch.up || h === 'sprint' && this.stick.sprint) return true;
     for (const c of this.held) if (HOLD[c] === h) return true;
     return false;
   }

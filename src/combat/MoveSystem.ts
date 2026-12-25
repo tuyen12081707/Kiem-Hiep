@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { MOVE, MOVE_ATTACKS, MOVE_IDS, MOVES } from '../core/balance';
 import { clamp01, TAU } from '../core/math';
 import type { MoveId, StrikeSpec } from '../core/types';
-import { JADE } from '../fx/VfxSystem';
+import { hotColor } from './ArtSystem';
 import type { GameContext } from '../game/context';
 
-const HOT = new THREE.Color(0.35, 1.5, 1), GOLD = new THREE.Color(1.3, 0.95, 0.4), DUSTY = new THREE.Color(0.4, 0.42, 0.36);
+const GOLD = new THREE.Color(1.3, 0.95, 0.4), DUSTY = new THREE.Color(0.4, 0.42, 0.36);
 const spec = (id: MoveId, m: { damage: number; posture: number; knockback: number }, hitStop: number, ranged = true): StrikeSpec => ({ id, kind: 'normal', damage: m.damage, posture: m.posture, knockback: m.knockback, hitStop, ranged });
 const CRESCENT = spec('waveBack', MOVE.crescents, 0.04), HEAVEN = spec('comboWave', MOVE.heaven, 0.12), DECOY = spec('dashBack', MOVE.retreat, 0.08), PLUNGE = spec('airStrike', MOVE.plunge, 0.09, false);
 
@@ -19,6 +19,7 @@ export class MoveSystem {
   private readonly decoys: { pos: THREE.Vector3; t: number }[] = [];
   constructor(private readonly ctx: GameContext) {}
 
+  private get hot(): THREE.Color { return hotColor(this.ctx.player.element); }
   /** Đang ở đoạn không được hủy (chưa phóng kiếm khí hoặc còn đang lộn, lướt). */
   get busy(): boolean { return this.release !== null || this.motion !== null; }
   reset(): void { for (const id of MOVE_IDS) this.cooldowns[id] = 0; this.interrupt(); this.decoys.length = 0; this.last = null; }
@@ -26,14 +27,16 @@ export class MoveSystem {
 
   ready(id: MoveId): boolean {
     const m = MOVES[id], { player } = this.ctx;
-    return player.skills.has(m.skill) && this.cooldowns[id] <= 0 && player.mp >= m.mp;
+    // Vòng kiếm hộ thân chưa truyền được sang máy đối thủ nên khóa khi tỷ thí
+    if (this.ctx.duel && id === 'swordShield') return false;
+    return player.skills.has(m.skill) && this.cooldowns[id] <= 0 && player.mp >= m.mp * player.costMul;
   }
   /** Trả về false nếu chưa dùng được; khi đó người gọi ra chiêu gốc. */
   start(id: MoveId, wishYaw: number): boolean {
     if (!this.ready(id)) return false;
     const { player, vfx, cam, engine, events } = this.ctx, m = MOVES[id];
-    player.mp -= m.mp;
-    this.cooldowns[id] = m.cooldown;
+    player.mp -= m.mp * player.costMul;
+    this.cooldowns[id] = m.cooldown * player.cooldownMul;
     this.last = id;
     events.emit('skill', { id: m.skill, name: m.name, element: player.element });
     player.cancelAttack();
@@ -43,7 +46,7 @@ export class MoveSystem {
         player.aimAssist(8.5);
         player.startAttack(MOVE_ATTACKS.waveFwd, player.attackSpeed);
         player.rig.setGlow(3);
-        vfx.ghost(player.rig, JADE, 0.45);
+        vfx.ghost(player.rig, this.hot, 0.45);
         vfx.dust(player.pos.x, player.pos.y, player.pos.z, 10, 1.8, DUSTY, 0.3);
         engine.rushBlur(0.7);
         cam.kick(6);
@@ -74,7 +77,7 @@ export class MoveSystem {
         player.aimAssist(16, cam.yaw);
         this.decoys.push({ pos: player.pos.clone(), t: MOVE.retreat.fuse });
         vfx.ghost(player.rig, GOLD, MOVE.retreat.fuse + 0.25);
-        vfx.ghost(player.rig, JADE, MOVE.retreat.fuse);
+        vfx.ghost(player.rig, this.hot, MOVE.retreat.fuse);
         player.beginCast(MOVE.retreat.time + 0.05);
         player.invuln = Math.max(player.invuln, MOVE.retreat.iframes);
         player.rig.playFor('retreat', MOVE.retreat.time + 0.14);
@@ -88,7 +91,7 @@ export class MoveSystem {
         player.rig.play('slash3', MOVE.heaven.release * 0.9, 0.12, MOVE.heaven.cast - MOVE.heaven.release);
         player.rig.setGlow(5);
         this.release = { id, t: MOVE.heaven.release };
-        vfx.aura(player.pos, HOT, 26, 1.6, true);
+        vfx.aura(player.pos, this.hot, 26, 1.6, true);
         this.ctx.sound('summon', undefined, 0.6);
         break;
       case 'airStrike':
@@ -102,9 +105,10 @@ export class MoveSystem {
         // Đâm trả đúng kẻ vừa né, kể cả khi đang quay lưng lại
         player.aimAssist(6.5, undefined, Math.PI);
         player.startAttack(MOVE_ATTACKS.dodgeStrike, player.attackSpeed);
-        vfx.ghost(player.rig, JADE, 0.35);
+        vfx.ghost(player.rig, this.hot, 0.35);
         this.ctx.sound('slashHeavy', undefined, 0.8);
         break;
+      default: this.ctx.skills.arts.move(id);
     }
     return true;
   }
@@ -115,7 +119,7 @@ export class MoveSystem {
     if (!phase) return;
     const { player, vfx, cam } = this.ctx;
     if (id === 'waveSide' && phase === 'active') {
-      vfx.ring(player.pos.x, player.pos.y + 0.05, player.pos.z, 3.4, JADE, 0.45);
+      vfx.ring(player.pos.x, player.pos.y + 0.05, player.pos.z, 3.4, this.hot, 0.45);
       vfx.dust(player.pos.x, player.pos.y, player.pos.z, 14, 2.6, DUSTY, 0.32);
       cam.shake(0.16);
     }
@@ -131,7 +135,7 @@ export class MoveSystem {
     player.rig.seekRecovery();
     player.rig.setGlow(0);
     const x = player.pos.x + Math.sin(player.yaw) * 0.6, z = player.pos.z + Math.cos(player.yaw) * 0.6;
-    combat.shockwave(x, z, MOVE.plunge.radius, JADE, 0.45);
+    combat.shockwave(x, z, MOVE.plunge.radius, this.hot, 0.45);
     this.ctx.sound('slam', player.pos, 0.7);
     engine.hitStop(0.05);
     combat.blast(player, x, z, MOVE.plunge.radius, PLUNGE, MOVE.plunge.damage);
@@ -142,13 +146,15 @@ export class MoveSystem {
     for (let i = 0; i < n; i++) {
       const yaw = player.yaw + (n > 1 ? (i / (n - 1) - 0.5) * sp : 0);
       const from = new THREE.Vector3(player.pos.x + Math.sin(yaw) * 0.8, player.pos.y + 1.05, player.pos.z + Math.cos(yaw) * 0.8);
-      projectiles.fire({ type: 'crescent', src: player, from, yaw, speed: d.speed, life: d.life, radius: d.radius, spec: id === 'waveBack' ? CRESCENT : HEAVEN, mul: d.damage * player.skillPower, color: HOT });
+      projectiles.fire({ type: 'crescent', src: player, from, yaw, speed: d.speed, life: d.life, radius: d.radius, spec: id === 'waveBack' ? CRESCENT : HEAVEN, mul: d.damage * player.skillPower, color: this.hot });
     }
-    vfx.flashLight(player.pos.x, player.pos.y + 1.2, player.pos.z, JADE, id === 'comboWave' ? 90 : 50);
+    this.ctx.spells.sigil(player.center(new THREE.Vector3()).add(new THREE.Vector3(Math.sin(player.yaw) * 0.9, 0.1, Math.cos(player.yaw) * 0.9)), player.yaw, id === 'comboWave' ? 1.7 : 1.1, this.hot, 0.45);
+    vfx.flashLight(player.pos.x, player.pos.y + 1.2, player.pos.z, this.hot, id === 'comboWave' ? 90 : 50);
     player.rig.setGlow(0);
     this.ctx.sound('wave', undefined, id === 'comboWave' ? 1.2 : 0.9);
     if (id !== 'comboWave') { cam.shake(0.2); return; }
-    vfx.ring(player.pos.x, player.pos.y, player.pos.z, 3.2, JADE, 0.5);
+    this.ctx.spells.show('heaven', player.pos.x, player.pos.z, player.yaw);
+    vfx.ring(player.pos.x, player.pos.y, player.pos.z, 3.2, this.hot, 0.5);
     vfx.dust(player.pos.x, player.pos.y, player.pos.z, 22, 3, DUSTY, 0.45);
     this.ctx.sound('thunder', undefined, 0.35);
     world.flash(0.35);
@@ -164,7 +170,7 @@ export class MoveSystem {
       const k = clamp01(m.t / m.dur), want = m.dist * (1 - (1 - k) ** 2), step = want - m.moved;
       m.moved = want;
       player.moveBy(Math.sin(m.yaw) * step, Math.cos(m.yaw) * step);
-      if ((m.ghostT -= dt) <= 0) { m.ghostT = 0.07; vfx.ghost(player.rig, JADE, 0.32); }
+      if ((m.ghostT -= dt) <= 0) { m.ghostT = 0.07; vfx.ghost(player.rig, this.hot, 0.32); }
       if (k >= 1) this.motion = null;
     }
     if (this.release && (this.release.t -= dt) <= 0) { const { id } = this.release; this.release = null; if (player.alive) this.fire(id); }

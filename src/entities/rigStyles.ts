@@ -10,10 +10,10 @@ const base: RigStyle = {
 export function avatarStyle(a: Avatar): RigStyle {
   const o = OUTFITS[a.outfit], hair = PALETTES.hair[a.hairColor];
   return {
-    ...base, model: a.sex === 'f' ? 'hero_f' : 'hero_m', parts: [`hair:${a.hair}`, ...(a.hat ? ['gear:hat'] : [])],
-    palette: { robe: o.robe, robe2: o.robe2, trim: o.trim, inner: o.inner, hair, eye: PALETTES.eye[a.eyeColor], leather: 0x3a2a1e, metal: 0xc8b07a },
+    ...base, model: a.sex === 'f' ? 'hero_f' : 'hero_m', parts: [`hair:${a.hair}`, ...(a.hat ? ['gear:hat'] : []), ...(a.glasses ? ['gear:glasses'] : [])],
+    palette: { robe: o.robe, robe2: o.robe2, trim: o.trim, inner: o.inner, hair, eye: PALETTES.eye[a.eyeColor], leather: 0x3a2a1e, metal: 0xc8b07a, horn: 0x3a1418 },
     look: { skin: PALETTES.skin[a.skin], hair, lip: PALETTES.lip[a.lip], brow: a.brow, mark: a.mark, beard: a.beard, lash: a.sex === 'f' ? 1 : 0.35 },
-    morph: { ...a.face }, cape: a.cape ? o.cape : null, capeLength: 1.12, ribbon: a.hair === 'wild' ? null : o.ribbon, rim: 0x24453f,
+    morph: { ...a.face }, cape: a.cape ? o.cape : null, capeLength: 1.12, ribbon: a.hair === 'wild' || a.hair === 'swept' ? null : o.ribbon, rim: 0x24453f, regalia: a.regalia, skirtLength: a.regalia ? 0.95 : 0.88,
   };
 }
 export const ENEMY_STYLES: Record<EnemyKind, RigStyle> = {

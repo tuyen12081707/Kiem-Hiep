@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { damp } from '../core/math';
-import { NOISE_GLSL, U } from '../engine/materials';
+import { NOISE_GLSL, NOISE_UNIFORMS, U } from '../engine/materials';
 
 export interface SkyPreset {
   top: number; mid: number; horizon: number; sunColor: number;
@@ -20,7 +20,7 @@ export class Sky {
 
   constructor() {
     const mat = new THREE.ShaderMaterial({
-      uniforms: this.u, side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { ...this.u, ...NOISE_UNIFORMS }, side: THREE.BackSide, depthWrite: false, fog: false,
       vertexShader: 'varying vec3 vDir; void main(){ vDir=position; vec4 p=projectionMatrix*mat4(mat3(modelViewMatrix))*vec4(position,1.); gl_Position=p.xyww; }',
       fragmentShader: /* glsl */ `
         varying vec3 vDir; uniform float uTime,uSunSize,uStars,uClouds,uBlood,uFlash; uniform vec3 uSunDir,uMoonDir,uTop,uMid,uHor,uSunCol,uLit,uDark;

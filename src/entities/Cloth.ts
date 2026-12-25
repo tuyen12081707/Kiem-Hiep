@@ -47,7 +47,7 @@ export class Cloth {
   private anchorPoint(c: number, out: THREE.Vector3): THREE.Vector3 {
     const t = this.o.cols > 1 ? c / (this.o.cols - 1) - 0.5 : 0;
     // Bờ vai cong: mép áo ôm về phía trước.
-    out.set(-t * this.o.topWidth, this.offset.y - Math.abs(t) * 0.04, this.offset.z + t * t * this.o.topWidth * 0.55);
+    out.set(this.offset.x - t * this.o.topWidth, this.offset.y - Math.abs(t) * 0.04, this.offset.z + t * t * this.o.topWidth * 0.55);
     return this.attach.localToWorld(out);
   }
   reset(): void {
@@ -64,15 +64,15 @@ export class Cloth {
     this.ready = true;
   }
 
-  /** (bx,bz) là trục thân người; radius là bán kính thân để vải không xuyên qua lưng. */
-  update(dt: number, bx: number, bz: number, groundY: number, radius: number, topY: number): void {
+  /** Trục thân đi từ hông tới cổ nên cúi người vẫn đúng; vải lọt vào thân luôn bị đẩy ra phía lưng (theo yaw). */
+  update(dt: number, hips: THREE.Vector3, neck: THREE.Vector3, yaw: number, groundY: number, radius: number): void {
     const { cols, rows, gravity, stiffness } = this.o;
     const { p, q } = this;
     this.anchorPoint(0, this.anchor);
     this.carry();
     if (!this.ready || Math.hypot(p[0] - this.anchor.x, p[1] - this.anchor.y, p[2] - this.anchor.z) > 1.6) this.reset();
     const t = U.uTime.value, wind = U.uWind.value;
-    const dt2 = dt * dt;
+    const dt2 = dt * dt, fx = Math.sin(yaw), fz = Math.cos(yaw), span = Math.max(0.1, neck.y - hips.y);
     for (let r = 1; r < rows; r++) for (let c = 0; c < cols; c++) {
       const i = (r * cols + c) * 3;
       const x = p[i], y = p[i + 1], z = p[i + 2];
@@ -96,9 +96,10 @@ export class Cloth {
       }
       for (let r = 1; r < rows; r++) for (let c = 0; c < cols; c++) {
         const i = (r * cols + c) * 3;
-        const dx = p[i] - bx, dz = p[i + 2] - bz, d = Math.hypot(dx, dz);
+        const h = Math.min(1, Math.max(0, (p[i + 1] - hips.y) / span)), bx = hips.x + (neck.x - hips.x) * h, bz = hips.z + (neck.z - hips.z) * h;
+        const dx = p[i] - bx, dz = p[i + 2] - bz, side = dx * fz - dz * fx;
         const rad = radius * (0.78 + 0.85 * (r / rows));
-        if (p[i + 1] < topY && d < rad && d > 1e-4) { p[i] = bx + (dx / d) * rad; p[i + 2] = bz + (dz / d) * rad; }
+        if (p[i + 1] < neck.y && dx * dx + dz * dz < rad * rad) { const back = Math.sqrt(rad * rad - side * side); p[i] = bx + side * fz - back * fx; p[i + 2] = bz - side * fx - back * fz; }
         if (p[i + 1] < groundY + 0.03) p[i + 1] = groundY + 0.03;
       }
     }

@@ -14,7 +14,7 @@ export const POSE_SIZE = JOINTS.length * 3 + 2;
 
 export const STAND: PoseKey = {
   shR: [0.12, 0, -0.33], elR: [-0.28, 0, 0], haR: [0.62, 0, 0], shL: [0.1, 0, 0.33], elL: [-0.3, 0, 0],
-  thR: [-0.06, 0, -0.07], knR: [0.1, 0, 0], thL: [0.05, 0, 0.07], knL: [0.08, 0, 0],
+  thR: [-0.06, 0, 0.02], knR: [0.1, 0, 0], thL: [0.05, 0, -0.02], knL: [0.08, 0, 0],
 };
 const LUNGE_R: PoseKey = { thR: [-0.85, 0, -0.08], knR: [0.8, 0, 0], thL: [0.62, 0, 0.1], knL: [0.25, 0, 0], ftL: [0.5, 0, 0], hy: -0.17 };
 const LUNGE_L: PoseKey = { thL: [-0.8, 0, 0.1], knL: [0.75, 0, 0], thR: [0.6, 0, -0.1], knR: [0.25, 0, 0], ftR: [0.5, 0, 0], hy: -0.15 };
@@ -28,6 +28,14 @@ export const GUARD: PoseKey = {
 
 const KNEEL: PoseKey = { hy: -0.47, thR: [-1.5, 0, -0.1], knR: [1.5, 0, 0], thL: [0.05, 0, 0.1], knL: [1.62, 0, 0], ftL: [0.7, 0, 0], spine: [0.35, 0, 0], chest: [0.35, 0, 0], head: [0.45, 0, 0], shR: [-0.4, 0, -0.15], elR: [-0.2, 0, 0], haR: [1.2, 0, 0], shL: [-0.3, 0, 0.3], elL: [-0.5, 0, 0] };
 
+const LOTUS: PoseKey = {
+  hy: -0.77, thR: [-1.3, 0.85, -0.45], knR: [2.3, 0, 0], thL: [-1.22, -0.85, 0.45], knL: [2.4, 0, 0],
+  shR: [-0.5, 0, -0.25], elR: [-0.75, 0, 0], haR: [0.6, -1.3, 0], shL: [-0.5, 0, 0.25], elL: [-0.75, 0, 0], head: [0.08, 0, 0],
+};
+const RIDE: PoseKey = {
+  hips: [0, -0.75, 0], spine: [0.1, 0.25, 0], chest: [0.06, 0.3, 0], head: [0, 0.2, 0], thR: [-0.2, 0, -0.16], knR: [0.36, 0, 0], thL: [-0.3, 0, 0.2], knL: [0.48, 0, 0], hy: -0.07,
+  shR: [0.75, 0, -0.42], elR: [-0.35, 0, 0], haR: [1.4, 0, 0], shL: [0.55, 0, 0.35], elL: [-1.3, 0, 0],
+};
 const SLASH1: ClipKey[] = [
   { u: 0, pose: STAND },
   { u: 1, ease: 'out', pose: { ...LUNGE_L, ...OFF_L, spine: [0, -0.4, 0], chest: [0.02, -0.75, 0], head: [0, 0.75, 0], shR: [-1.4, -0.95, 0], elR: [-0.85, 0, 0], haR: [0.75, 0, 0] } },
@@ -108,10 +116,32 @@ export const CLIPS: Record<ClipName, ClipKey[]> = {
     { u: 2.2, ease: 'io', pose: { ...STAND, chest: [-0.2, 0, 0], head: [-0.5, 0, 0], shL: [-1.7, -0.4, 0], elL: [-2.2, 0, 0] } },
     { u: 3, ease: 'io', pose: STAND },
   ],
-  meditate: [
+  meditate: [{ u: 0, pose: STAND }, { u: 1.2, ease: 'io', pose: LOTUS }, { u: 3, pose: LOTUS }],
+  // Ngồi thiền lơ lửng: nhịp bay lên xuống do CharacterRig cộng thêm
+  levitate: [
     { u: 0, pose: STAND },
-    { u: 1.2, ease: 'io', pose: { hy: -0.77, thR: [-1.42, -0.85, 0], knR: [2.15, 0, 0], thL: [-1.42, 0.85, 0], knL: [2.15, 0, 0], shR: [-0.5, 0, -0.25], elR: [-0.75, 0, 0], haR: [0.6, -1.3, 0], shL: [-0.5, 0, 0.25], elL: [-0.75, 0, 0], head: [0.08, 0, 0] } },
-    { u: 3, pose: { hy: -0.77, thR: [-1.42, -0.85, 0], knR: [2.15, 0, 0], thL: [-1.42, 0.85, 0], knL: [2.15, 0, 0], shR: [-0.5, 0, -0.25], elR: [-0.75, 0, 0], haR: [0.6, -1.3, 0], shL: [-0.5, 0, 0.25], elL: [-0.75, 0, 0], head: [0.08, 0, 0] } },
+    { u: 1.4, ease: 'io', pose: { ...LOTUS, by: 0.95 } },
+    { u: 3, ease: 'io', pose: { ...LOTUS, by: 1 } },
+  ],
+  // Kết kiếm chỉ trước ngực, kiếm thu sau lưng rồi vung tay dẫn
+  seal: [
+    { u: 0, pose: STAND },
+    { u: 1, ease: 'out', pose: { ...WIDE, spine: [0.05, 0.2, 0], chest: [0.05, 0.25, 0], head: [0.05, -0.35, 0], shL: [-1.25, -0.55, 0], elL: [-1.75, 0, 0], shR: [0.55, 0, -0.55], elR: [-0.35, 0, 0], haR: [1.35, 0, 0], hy: -0.12 } },
+    { u: 1.6, ease: 'io', pose: { ...LUNGE_L, spine: [0.1, -0.25, 0], chest: [0.12, -0.35, 0], head: [-0.05, 0.5, 0], shL: [-1.6, 0.35, 0], elL: [-0.05, 0, 0], shR: [0.6, 0, -0.65], elR: [-0.3, 0, 0], haR: [1.35, 0, 0], hy: -0.14 } },
+    { u: 2.3, pose: { ...LUNGE_L, spine: [0.1, -0.25, 0], chest: [0.12, -0.35, 0], head: [-0.05, 0.5, 0], shL: [-1.6, 0.35, 0], elL: [-0.05, 0, 0], shR: [0.6, 0, -0.65], elR: [-0.3, 0, 0], haR: [1.35, 0, 0], hy: -0.14 } },
+    { u: 3, ease: 'io', pose: STAND },
+  ],
+  // Đứng nghiêng trên thân kiếm; độ cao do CharacterRig.lift cộng thêm
+  ride: [
+    { u: 0, pose: STAND },
+    { u: 1, ease: 'io', pose: { ...RIDE, spine: [0.16, 0, 0] } },
+    { u: 3, pose: RIDE },
+  ],
+  skyPalm: [
+    { u: 0, pose: STAND },
+    { u: 1, ease: 'out', pose: { ...WIDE, spine: [-0.15, 0.1, 0], chest: [-0.3, 0.1, 0], head: [-0.25, 0, 0], shL: [-3.0, -0.1, 0.1], elL: [-0.15, 0, 0], haL: [-1.2, 0, 0], shR: [0.35, 0, -0.7], elR: [-0.4, 0, 0], haR: [1.3, 0, 0], by: 0.3 } },
+    { u: 1.8, ease: 'in', pose: { ...LUNGE_L, spine: [0.3, 0, 0], chest: [0.35, -0.1, 0], head: [-0.4, 0, 0], shL: [-1.15, 0, 0.1], elL: [-0.05, 0, 0], haL: [-1.2, 0, 0], shR: [0.6, 0, -0.7], elR: [-0.4, 0, 0], haR: [1.3, 0, 0], hy: -0.25 } },
+    { u: 3, ease: 'io', pose: STAND },
   ],
   roar: [
     { u: 0, pose: STAND },

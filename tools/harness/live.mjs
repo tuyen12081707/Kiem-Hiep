@@ -12,6 +12,7 @@ await page.reload();
 await page.click('text=Bắt Đầu Hành Tẩu', { timeout: 60000 });
 const glb = [...files.values()];
 r.check(glb.length === 7 && glb.every(([s, c]) => s === 200 && c.includes('immutable')), 'tải đủ 7 nhân vật, có lưu đệm', `${glb.length} tệp, ${JSON.stringify(glb[0])}`);
+await page.click('text=Sửa dung mạo');
 await page.click('.chips >> text=Nữ');
 await page.click('text=Tóc và y phục');
 await page.click('text=Hồng Mai'); await page.click('text=Đuôi ngựa');

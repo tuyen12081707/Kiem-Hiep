@@ -7,5 +7,8 @@
       { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
       { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
     ]
-  }
+  },
+  "auth": { "providers": { "anonymous": true } },
+  "database": { "rules": "database.rules.json" },
+  "emulators": { "auth": { "port": 9099 }, "database": { "port": 9010 }, "ui": { "enabled": false }, "singleProjectMode": true }
 }

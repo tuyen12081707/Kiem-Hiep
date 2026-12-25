@@ -1,1 +1,3 @@
-{ "projects": { "default": "kiem-hiep-dbd57" } }
+{
+  "projects": { "default": "kiem-hiep-dbd57", "vodai": "kiem-hiep-vo-dai" }
+}

@@ -16,7 +16,7 @@ window.__bot=(opt)=>{ const g=__game, cv=g.engine.renderer.domElement, log=[], s
  g.events.on('danger',()=>{st.danger=(st.danger||0)+1}); g.events.on('enemyBroken',()=>{st.broken=(st.broken||0)+1});
  const used=st.skills={}; g.events.on('skill',s=>{used[s.name]=(used[s.name]||0)+1});
  let prevCleared=0;
- const shop=()=>{ const btns=[...document.querySelectorAll('.cult .btn')].filter(b=>!b.disabled); if(!btns.length){ document.querySelector('.cult .close').click(); return; }
+ const shop=()=>{ const card=document.querySelector('.cult .card'); if(card){ card.click(); return; } const btns=[...document.querySelectorAll('.cult .btn')].filter(b=>!b.disabled); if(!btns.length){ document.querySelector('.cult .close').click(); return; }
   const pr=[/Đột phá/,/Lĩnh ngộ/]; const b=btns.find(b=>pr[0].test(b.textContent))||btns.find(b=>pr[1].test(b.textContent))||btns[Math.floor(Math.random()*btns.length)]; b.click(); };
  let prevState=''; const tick=()=>{ st.t+=1/60; const p=g.player; if(g.state!==prevState){ if(g.state==='playing') for(const c in held) held[c]=false; prevState=g.state; }
   st.pos=[+p.pos.x.toFixed(1),+p.pos.z.toFixed(1),g.state,wp,g.encounters.boss?.hp|0,foesNear()]; if(g.state==='cultivate'){ if((shopT+=1/60)>.3){shopT=0;shop();} return; }
@@ -33,7 +33,7 @@ window.__bot=(opt)=>{ const g=__game, cv=g.engine.renderer.domElement, log=[], s
    const want={kim:'Digit4',moc:'Digit1',tho:'Digit2',thuy:'Digit5',hoa:'Digit3'}[f.element], has={kim:'hoa',moc:'kim',tho:'moc',thuy:'tho',hoa:'thuy'}[f.element]; if(p.element!==has)tap(want);
    if(airT>0&&--airT===0)click();
    const yaw=Math.atan2(f.pos.x-p.pos.x,f.pos.z-p.pos.z); look(yaw); if(mod){ if(--modT<=0){ if(mod!=='KeyW')hold(mod,false); mod=null; } } else hold('KeyW',d>2.1);
-   if(cd<=0){ cd=.12+Math.random()*.18; if(p.skills.has('swords')&&p.mp>=50&&g.skills.cooldowns.swords<=0&&(boss||foes.length>2))tap('KeyR'); else if(p.skills.has('wave')&&p.mp>=(p.skills.has('swords')&&boss?66:16)&&g.skills.cooldowns.wave<=0)combo('KeyQ'); else if(p.skills.has('dash')&&d>5&&d<9&&p.mp>30&&g.skills.cooldowns.dash<=0)tap('KeyE'); else if(p.skills.has('dash')&&d<2.2&&p.mp>30&&Math.random()<.08)combo('KeyE','KeyS'); else if(d<2.9){ if(p.grounded&&!p.attack&&Math.random()<.07){tap('Space');airT=14;} else click(); } }
+   if(cd<=0){ cd=.12+Math.random()*.18; const art=[['talisman','KeyX',16],['thunder','KeyZ',26],['array','KeyB',38],['dharma','KeyN',45],['palm','KeyY',55],['domain','KeyU',65]].find(([id,,mp])=>p.skills.has(id)&&g.skills.cooldowns[id]<=0&&p.mp>=mp&&(boss||foes.length>1||id==='talisman')); if(art&&d<12&&Math.random()<.35)tap(art[1]); else if(p.skills.has('swords')&&p.mp>=50&&g.skills.cooldowns.swords<=0&&(boss||foes.length>2))tap('KeyR'); else if(p.skills.has('wave')&&p.mp>=(p.skills.has('swords')&&boss?66:16)&&g.skills.cooldowns.wave<=0)combo('KeyQ'); else if(p.skills.has('dash')&&d>5&&d<9&&p.mp>30&&g.skills.cooldowns.dash<=0)tap('KeyE'); else if(p.skills.has('dash')&&d<2.2&&p.mp>30&&Math.random()<.08)combo('KeyE','KeyS'); else if(d<2.9){ if(p.grounded&&!p.attack&&Math.random()<.07){tap('Space');airT=14;} else click(); } }
    return; }
   // ngoài trận: mua nâng cấp, đi tiếp
   if(!g.inCombat&&p.grounded&&p.stones>=26&&(st.lastShop??-99)<st.t-12&&!g.stones.items.some(s=>s.active)){ st.lastShop=st.t; tap('KeyC'); return; }

@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { COMBAT, ENEMIES, LORD, LORD_PHASE2 } from '../core/balance';
+import { COMBAT, CYCLE, ENEMIES, LORD, LORD_PHASE2 } from '../core/balance';
 import { clamp, damp, TAU, wrapAngle } from '../core/math';
 import type { AttackDef, EnemyDef, EnemyKind, StrikeSpec } from '../core/types';
 import type { GuardInput } from '../combat/formulas';
 import type { GameContext } from '../game/context';
 import { Actor } from './Actor';
+import type { RigStyle } from './CharacterRig';
 import { ENEMY_STYLES } from './rigStyles';
 
 const RED = new THREE.Color(1, 0.1, 0.05), AMBER = new THREE.Color(1, 0.55, 0.12), ICE = new THREE.Color(0.35, 0.7, 1), STEEL = new THREE.Color(0.75, 0.72, 0.62);
@@ -39,17 +40,18 @@ export class Enemy extends Actor {
   private wishZ = 0;
   protected speed = 0;
 
-  constructor(ctx: GameContext, readonly kind: EnemyKind) {
-    super(ctx, ENEMY_STYLES[kind], 'enemy', ENEMIES[kind].radius, ENEMIES[kind].height, TRAIL[kind]);
-    const d = ENEMIES[kind];
+  constructor(ctx: GameContext, readonly kind: EnemyKind, look?: { def: EnemyDef; style: RigStyle; trail: THREE.Color }) {
+    const d = look?.def ?? ENEMIES[kind];
+    super(ctx, look?.style ?? ENEMY_STYLES[kind], 'enemy', d.radius, d.height, look?.trail ?? TRAIL[kind]);
     this.def = d;
-    this.hp = this.maxHp = d.hp;
+    const c = ctx.cycle;
+    this.hp = this.maxHp = Math.round(d.hp * (1 + CYCLE.hp * c));
     this.maxPosture = d.posture;
     this.postureRegen = d.postureRegen;
-    this.attackPower = d.attack;
+    this.attackPower = d.attack * (1 + CYCLE.attack * c);
     this.element = d.element;
     this.attacks = d.attacks;
-    this.stoneReward = d.stones;
+    this.stoneReward = Math.round(d.stones * (1 + CYCLE.stones * c));
     this.cooldown = 0.7 + Math.random() * 1.1;
     if (kind === 'assassin') this.stealth = this.stealthTarget = 1;
   }
@@ -194,7 +196,7 @@ export class Enemy extends Actor {
     const { projectiles, player } = this.ctx, scale = this.rig.style.scale;
     const from = new THREE.Vector3(this.pos.x + Math.sin(this.yaw) * 0.7, this.pos.y + 1.35 * scale, this.pos.z + Math.cos(this.yaw) * 0.7);
     if (p.type === 'crescent') from.y = this.pos.y + 1.05;
-    const d = Math.max(1, this.distTo(player.pos)), pitch = p.type === 'dart' ? clamp(Math.atan2(player.pos.y + 1.05 - from.y, d), -0.6, 0.6) : 0;
+    const d = Math.max(1, this.distTo(player.pos)), pitch = p.type === 'dart' ? clamp(Math.atan2(player.pos.y + player.liftY + 1.05 - from.y, d), -0.6, 0.6) : 0;
     const spec: StrikeSpec = { ...def, ranged: true };
     for (let i = 0; i < p.count; i++) projectiles.fire({ type: p.type, src: this, from, yaw: this.yaw + (p.count > 1 ? (i / (p.count - 1) - 0.5) * p.spread : 0), pitch, speed: p.speed, life: p.life, radius: p.radius, spec, mul: def.damage, color: CRIMSON });
     this.ctx.sound(p.type === 'dart' ? 'bow' : 'wave', this.pos, 0.85);
@@ -295,6 +297,7 @@ export class BloodSwordLord extends Enemy {
     this.speed = 0;
     this.rig.playFor('roar', LORD.transitionTime);
     this.ctx.projectiles.clear();
+    this.ctx.spells.show('doom', this.pos.x, this.pos.z, 0);
     this.ctx.events.emit('phase2', { enemy: this });
   }
   override update(dt: number): void {

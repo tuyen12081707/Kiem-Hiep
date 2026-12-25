@@ -153,7 +153,9 @@ class Face:
         elif key == 'chinSharp': w = np.exp(-((z - s.chin - .006) / .017) ** 2) * front; o[:, 0] = -x * .42 * w; o[:, 2] = -.005 * w * np.exp(-(x / .016) ** 2)
         elif key == 'cheek':
             c = V(.050, -.112, s.mz + .026); w = np.exp(-(((np.abs(x) - c[0]) / .026) ** 2 + ((z - c[2]) / .024) ** 2)) * front; o[:, 0] = np.sign(x) * .0065 * w; o[:, 1] = -.0045 * w
-        elif key == 'eyeSize': return s._eye(p, lambda q: q * V(.17, .17, .22))
+        elif key == 'full':
+            w = np.exp(-(((np.abs(x) - .052) / .024) ** 2 + ((z - s.mz + .004) / .034) ** 2)) * smooth(.02, -.05, y); u = np.exp(-((z - s.chin - .002) / .020) ** 2) * front * np.exp(-(x / .045) ** 2); o[:, 0] = np.sign(x) * .0095 * w; o[:, 1] = -.0055 * w - .003 * u; o[:, 2] = -.003 * u
+        elif key == 'eyeSize': return s._eye(p, lambda q: q * V(.25, .25, .325))
         elif key == 'eyeSpace': return s._eye(p, lambda q: np.broadcast_to(V(.0038, .0009, 0), q.shape))
         elif key == 'eyeHeight': return s._eye(p, lambda q: np.broadcast_to(V(0, 0, .0052), q.shape))
         elif key == 'eyeTilt':
@@ -164,17 +166,46 @@ class Face:
         elif key == 'mouthWidth': w = np.exp(-((z - s.mz) / .013) ** 2) * smooth(.05, .028, np.abs(x)) * smooth(-.09, -.12, y); o[:, 0] = x * .20 * w
         elif key == 'smile': w = np.exp(-(((np.abs(x) - s.k['mw'] * 1.02) / .011) ** 2 + ((z - s.mz) / .011) ** 2)) * front; o[:, 2] = .0042 * w; o[:, 1] = .0012 * w
         elif key == 'browLow': w = np.exp(-((z - s.e[2] - .021) / .012) ** 2) * smooth(.062, .03, np.abs(x)) * front; o[:, 2] = -.0035 * w
-        elif key == 'lips': w = np.exp(-(((z - s.mz) / .0105) ** 2 + (x / (s.k['mw'] * .95)) ** 2)) * smooth(-.10, -.13, y); o[:, 2] = (z - s.mz) * .55 * w; o[:, 1] = -.0032 * w
+        elif key == 'lips': w = np.exp(-(((z - s.mz) / .0105) ** 2 + (x / (s.k['mw'] * .95)) ** 2)) * smooth(-.10, -.13, y); o[:, 2] = np.sign(z - s.mz) * np.maximum(np.abs(z - s.mz) - .003, 0) * .75 * w; o[:, 1] = -.0032 * w
         elif key == 'brow': w = np.exp(-((z - s.e[2] - .019) / .011) ** 2) * smooth(.062, .03, np.abs(x)) * front; o[:, 1] = -.0055 * w
         elif key == 'ear': w = smooth(.070, .078, np.abs(x)) * np.exp(-((z - s.e[2] + .012) / .04) ** 2) * smooth(-.09, -.07, y); o[:, 0] = np.sign(x) * .010 * w; o[:, 2] = (z - s.e[2] + .012) * .25 * w
+        elif key == 'taper': w = 1 - smooth(s.chin, s.e[2] + .005, z); o[:, 0] = -x * .13 * w * s.headw(p) * smooth(.06, -.03, y)   # mặt thon dần xuống cằm
+        elif key == 'noseSlim': w = smooth(s.n[2] - .022, s.n[2] - .010, z) * smooth(s.e[2] + .012, s.e[2] - .010, z) * smooth(.026, .013, np.abs(x)) * smooth(-.10, -.128, y); o[:, 0] = -x * .22 * w
+        elif key == 'bridge': w = np.exp(-((z - s.e[2] + .004) / .017) ** 2) * np.exp(-(x / .0085) ** 2) * smooth(-.09, -.12, y); o[:, 1] = -.0055 * w
+        elif key == 'lipBack': w = np.exp(-(((z - s.mz) / .015) ** 2 + (x / .030) ** 2)) * smooth(-.09, -.125, y); o[:, 1] = .0035 * w
         else: raise KeyError(key)
         return o
+    def seal(s, body, amt):
+        """Khép hẳn hai môi. Môi trên hay môi dưới phân theo đường đi trên lưới (gần mũi hay gần cằm), không theo độ cao, nên không đỉnh nào bị kéo nhầm làm lật mặt."""
+        import heapq
+        v = body.v; box = (np.abs(v[:, 0]) < .045) & (np.abs(v[:, 2] - s.mz) < .034) & (v[:, 1] < -.075); adj = {}
+        for i, j in body.edges():
+            if box[i] and box[j]: L = float(np.linalg.norm(v[i] - v[j])); adj.setdefault(int(i), []).append((int(j), L)); adj.setdefault(int(j), []).append((int(i), L))
+        def dist(z):
+            c = [i for i in adj if v[i, 1] < -.135]; st = min(c, key=lambda i: abs(v[i, 0]) + abs(v[i, 2] - z)); D = {st: 0.}; h = [(0., st)]
+            while h:
+                d, i = heapq.heappop(h)
+                if d > D[i]: continue
+                for j, L in adj[i]:
+                    if d + L < D.get(j, 9.): D[j] = d + L; heapq.heappush(h, (d + L, j))
+            return D
+        up, lo = dist(s.mz + .016), dist(s.mz - .016); ids = np.array([i for i in adj if i in up and i in lo]); side = np.array([1. if up[i] < lo[i] else -1. for i in ids]); x, y, z = v[ids].T
+        w = np.exp(-((z - s.mz - .001) / .006) ** 2) * smooth(s.k['mw'] * 1.25, s.k['mw'] * .7, np.abs(x)) * smooth(-.112, -.128, y); v[ids, 2] -= side * .0011 * amt * w
+    def lids(s, p, eyes, up, lo):
+        """Xoay mi quanh trục ngang của nhãn cầu: mi trên phủ một phần tròng, mi vẫn nằm ngoài nhãn cầu. Chỉ áp cho da."""
+        p = p.copy()
+        for e in eyes:
+            c = (e.v.max(0) + e.v.min(0)) / 2; R = np.ptp(e.v[:, 2]) / 2; q = p - c; sx = 1 if c[0] > 0 else -1; x = q[:, 0] * sx / R; d = np.linalg.norm(q, axis=1) / R
+            phi = np.arctan2(q[:, 2], -q[:, 1]); near = (1 - smooth(1.45, 2.05, d)) * (q[:, 1] < R * .15) * np.clip(1 - np.abs((x + .04) / 1.22) ** 5, 0, 1)
+            a = -up * near * smooth(1.35, .62, phi) * smooth(-.10, .22, phi) + lo * near * smooth(-1.25, -.55, phi) * smooth(.05, -.20, phi)
+            y, z = q[:, 1].copy(), q[:, 2].copy(); p[:, 1] = c[1] + y * np.cos(a) + z * np.sin(a); p[:, 2] = c[2] + z * np.cos(a) - y * np.sin(a)
+        return p
     def bend(s, p, amounts):
         for k, a in amounts.items():
-            if k == 'mw': continue
+            if k in ('mw', 'lidUp', 'lidLo', 'seal'): continue
             p = p + s.d(k, p) * a
         return p
-FACE_KEYS = ['faceWidth', 'jaw', 'chin', 'chinSharp', 'cheek', 'eyeSize', 'eyeSpace', 'eyeHeight', 'eyeTilt', 'noseWidth', 'noseHeight', 'noseLength', 'mouthWidth', 'lips', 'brow', 'ear']
+FACE_KEYS = ['faceWidth', 'jaw', 'chin', 'chinSharp', 'cheek', 'eyeSize', 'eyeSpace', 'eyeHeight', 'eyeTilt', 'noseWidth', 'noseHeight', 'noseLength', 'mouthWidth', 'lips', 'brow', 'ear', 'full']
 
 def curl_hand(v, k, side):
     """Khép các ngón quanh chuôi kiếm bằng phép uốn trụ."""
@@ -197,7 +228,9 @@ def build_body(sex, st):
     k = SEX[sex]; body, eyes = load_body(sex); face = Face(k)
     mould = st.get('face', {})
     body.v = face.bend(body.v, mould)
-    for e in eyes: e.v = face.bend(e.v, mould)
+    for e in eyes: e.v = face.bend(e.v, {k_: a for k_, a in mould.items() if k_.startswith('eye')})
+    face.seal(body, mould.get('seal', 0))
+    body.v = face.lids(body.v, eyes, mould.get('lidUp', 0), mould.get('lidLo', 0))
     grips = {s: curl_hand(body.v, k, s)['grip'] for s in 'RL'}
     b, hs = st.get('bulk', 1.), st.get('head', 1.05)
     neck, crotch, leg = k['neck'], .80, st.get('leg', 1.07)
@@ -379,20 +412,26 @@ def dress(body, P, st, tr, bodybvh):
 
     # Quần, ủng, đế
     boot = st.get('boot', .40) * 1.0; kz = P['ftR'][2]; bootz = kz + (P['knR'][2] - kz) * boot * 2
-    pants = body.copy('robe2').keep((legz > .3) & (v[:, 2] > bootz - .03) & (v[:, 2] < hipz + .06)); pants.w = None; pants.relax(6); pants.inflate(.012 + .010 * np.exp(-((pants.v[:, 2] - P['knR'][2] - .03) / .11) ** 2)); out.append(pants)
-    shaft = body.copy('leather').keep((legz > .3) & (v[:, 2] < bootz + .01) & (v[:, 2] > kz - .035)); shaft.w = None; shaft.relax(8); shaft.inflate(.013); out.append(shaft); foot = shaft
+    def slim(m):
+        """Bó thon dần từ đùi xuống cổ chân quanh trục ống chân."""
+        z = m.v[:, 2]; k = np.interp(z, [kz - .03, kz + .05, kz + (P['knR'][2] - kz) * .62, P['knR'][2], hipz - .10, hipz], [.84, .80, .80, .88, .95, 1.])
+        for sx, kn, ft in ((-1, P['knR'], P['ftR']), (1, P['knL'], P['ftL'])):
+            q = np.sign(m.v[:, 0]) == sx; t = np.clip((z[q] - ft[2]) / (kn[2] - ft[2]), 0, 1.6)
+            for a in (0, 1): c = ft[a] + (kn[a] - ft[a]) * t + (.010 * t * (a == 1)); m.v[q, a] = c + (m.v[q, a] - c) * k[q]
+    pants = body.copy('robe2').keep((legz > .3) & (v[:, 2] > bootz - .03) & (v[:, 2] < hipz + .06)); pants.w = None; pants.relax(6); pants.inflate(.012 + .010 * np.exp(-((pants.v[:, 2] - P['knR'][2] - .03) / .11) ** 2)); slim(pants); out.append(pants)
+    shaft = body.copy('leather').keep((legz > .3) & (v[:, 2] < bootz + .01) & (v[:, 2] > kz - .035)); shaft.w = None; shaft.relax(8); shaft.inflate(.006); slim(shaft); out.append(shaft); foot = shaft
     for sx in (-1, 1):
         fv = v[(np.sign(v[:, 0]) == sx) & (v[:, 2] < kz + .01)]; c = fv.mean(0); heel, toe_ = fv[:, 1].max(), fv[:, 1].min(); L = heel - toe_; low = fv[fv[:, 2] < .05]
         mid = lambda y: np.interp(y, [toe_ + L * .25, heel - L * .2], [low[np.abs(low[:, 1] - toe_ - L * .25) < .03][:, 0].mean(), low[np.abs(low[:, 1] - heel + L * .2) < .03][:, 0].mean()])
         for reg, grow, z0, z1 in (('leather', 0, .012, None), ('sole', .006, .0, .020)):
             R = []
             for t in np.linspace(0, 1, 22):
-                y = heel + .012 - t * (L + .036); hw = np.interp(t, [0, .06, .2, .45, .7, .88, .97, 1], [.004, .026, .034, .036, .043, .034, .015, .002]) * (L / .245) + grow * (t > .02) * (t < .98); top = np.interp(t, [0, .06, .2, .36, .5, .7, .88, 1], [.03, .075, kz + .012, kz + .004, .072, .050, .042, .040]); lift = .016 * smooth(.78, 1, t); zt = top if z1 is None else z1
+                y = heel + .012 - t * (L + .036); hw = np.interp(t, [0, .06, .2, .45, .7, .88, .97, 1], [.004, .022, .028, .028, .034, .026, .011, .002]) * (L / .245) + grow * (t > .02) * (t < .98); top = np.interp(t, [0, .06, .2, .36, .5, .7, .88, 1], [.03, .070, kz + .008, kz - .004, .062, .043, .037, .037]); lift = .016 * smooth(.78, 1, t); zt = top if z1 is None else z1
                 R.append([(mid(y) + math.copysign(abs(math.cos(a)) ** .72, math.cos(a)) * hw, y, lift + z0 + (zt - z0) * (.5 + .5 * math.copysign(abs(math.sin(a)) ** (.62 if math.sin(a) < 0 or z1 else .95), math.sin(a)))) for a in np.linspace(0, 2 * math.pi, 18, endpoint=False)])
             m = outward(grid(R, reg, closed_v=True)); jn = 'R' if sx < 0 else 'L'; m = rigid(m, 'ft' + jn); out.append(m)
     for s, sx in (('R', -1), ('L', 1)):
         half = foot.copy().keep(np.sign(foot.v[:, 0]) == sx); c = half.v[half.v[:, 2] > bootz - .05].mean(0); half.v -= V(c[0], c[1] + .01, 0)
-        m = band(half, bootz - .035, bootz + .002, .004, 'trim', None, n=24); m.v += V(c[0], c[1] + .01, 0); out.append(m)
+        half.keep(half.v[:, 2] > bootz - .06); m = band(half, bootz - .035, bootz - .002, .003, 'trim', None, n=24); m.v += V(c[0], c[1] + .01, 0); out.append(m)
 
     # Hộ thủ
     if st.get('bracer', True):
@@ -431,42 +470,55 @@ def dress(body, P, st, tr, bodybvh):
 class Hair:
     def __init__(s, body, P, face, W):
         s.P = P; s.W = W; h = body.copy('hair').keep(body.v[:, 2] > P['head'][2] - .0); s.src = h; s.bv = h.bvh()
-        s.c = W(face.hc)[0]; s.top = body.v[:, 2].max(); s.eye = W(face.e)[0]; s.r = s.top - s.c[2]
+        s.c = W(face.hc)[0]; s.top = body.v[:, 2].max(); s.eye = W(face.e)[0]; s.r = s.top - s.c[2]; s.cards = []
     def surf(s, d, lift=0.):
         d = unit(np.array(d, float)); h = s.bv.ray_cast(Vector(s.c + d * .4), Vector(-d), .5); p = np.array(h[0]) if h[0] is not None else s.c + d * .1
         return p + d * lift
     def hairline(s, v, fr=.068, side=.0):
         """>0: thuộc vùng da đầu có tóc."""
         q = v - s.c; az = np.arctan2(np.abs(q[:, 0]), -q[:, 1]); zf = s.eye[2] + fr + .006 * np.cos(az * 5)   # trán
-        zs = np.interp(az, [0, .55, .95, 1.22, 1.45, 1.75, 2.2, 3.2], [zf.mean() - .003, zf.mean() + .004, s.eye[2] + .050, s.eye[2] + .008 + side, s.eye[2] + .030, s.eye[2] + .002, s.eye[2] - .055, s.eye[2] - .072])
+        zs = np.interp(az, [0, .55, .95, 1.22, 1.45, 1.75, 2.2, 3.2], [zf.mean() + .004, zf.mean() + .016, s.eye[2] + .052, s.eye[2] + .010 + side, s.eye[2] + .030, s.eye[2] + .002, s.eye[2] - .055, s.eye[2] - .072])
         return v[:, 2] - zs
     def cap(s, lift=.007, part='hair', **k):
-        m = s.src.copy('hair'); ears = (np.abs(m.v[:, 0]) > .080 * s.r / .105) & (m.v[:, 2] < s.eye[2] + .025); hl = s.hairline(m.v, **k); m.keep((hl > -.004) & ~ears); hl = s.hairline(m.v, **k); m.relax(8); m.inflate(lift * smooth(-.004, .022, hl) + .0012); m.part = part; return rigid(m, 'head')
+        m = s.src.copy('hair'); ears = (np.abs(m.v[:, 0]) > .080 * s.r / .105) & (m.v[:, 2] < s.eye[2] + .025); hl = s.hairline(m.v, **k); m.keep((hl > -.004) & ~ears); hl = s.hairline(m.v, **k); m.relax(8); m.inflate(lift * smooth(-.004, .022, hl) + .0012); m.part = part; m.uv = np.stack([-1 - np.abs(np.arctan2(m.v[:, 0], -(m.v[:, 1] - s.c[1]))) / math.pi, np.clip(hl / .030, -.5, 3)], 1); return rigid(m, 'head')
     def lock(s, pts, w, th=.007, part='hair', prof=None, seg=7, n=12):
         pts = np.array(pts, float); t = np.linspace(0, len(pts) - 1, n); out = []
         for x in t:
             i = min(int(x), len(pts) - 2); u = x - i; p0, p1, p2, p3 = pts[max(i - 1, 0)], pts[i], pts[i + 1], pts[min(i + 2, len(pts) - 1)]
             out.append(.5 * (2 * p1 + (p2 - p0) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u ** 2 + (3 * p1 - p0 - 3 * p2 + p3) * u ** 3))
         path = np.array(out); k = np.linspace(0, 1, n); pr = np.interp(k, *zip(*(prof or [(0, .35), (.18, 1), (.6, .85), (1, .06)]))); up = unit(path - s.c)
-        m = tube(path, w * pr, np.maximum(th * pr, .0008), up, 'hair', seg=seg); m.part = part; q = rng.uniform(0, .9); m.uv = np.stack([np.tile(np.abs(np.arange(seg) / seg - .5) * .14 + q, n), np.repeat(k * .6, seg)], 1); rigid(m, 'head'); z = s.P['head'][2] - .035; k = .9 * smooth(z, z - .13, m.v[:, 2]); m.w[:, J['head']] = 1 - k; m.w[:, J['chest']] = k; return m
-    def over(s, d0, d1, lift, n=6, bulge=.0):
+        m = tube(path, w * pr, np.maximum(th * pr, .0008), up, 'hair', seg=seg); m.part = part; q = rng.uniform(0, .9); m.uv = np.stack([np.tile(np.abs(np.arange(seg) / seg - .5) * .14 + q, n), np.repeat(k * .6, seg)], 1); rigid(m, 'head'); z = s.P['head'][2] - .035; k = .9 * smooth(z, z - .13, m.v[:, 2]); m.w[:, J['head']] = 1 - k; m.w[:, J['chest']] = k
+        # Thẻ tóc mỏng phủ ngoài lọn: shader tách thành từng sợi trong suốt nên viền tóc tơi ra
+        S = unit(np.cross(unit(np.gradient(path, axis=0)), up)); t = np.linspace(0, 1, n); hw = w * np.interp(t, *zip(*(prof or [(0, .35), (.18, 1), (.6, .85), (1, .06)]))); hw = np.maximum(hw * 1.4, w * .3); a = np.linspace(-1, 1, 5)
+        c = grid(path[:, None] + S[:, None] * (a[None, :, None] * hw[:, None, None]) + up[:, None] * ((th * (1.25 - 1.5 * a ** 2))[None, :, None] + rng.uniform(.0004, .002)), 'hair')
+        if (c.normals() * np.repeat(up, 5, 0)).sum() < 0: flip(c)
+        c.part = part; c.uv = np.stack([2 + len(s.cards) % 50 + np.tile(.02 + .96 * (a + 1) / 2, n), np.repeat(t, 5)], 1); rigid(c, 'head'); k = .9 * smooth(z, z - .13, c.v[:, 2]); c.w[:, J['head']] = 1 - k; c.w[:, J['chest']] = k; s.cards.append(c); return m
+    def over(s, d0, d1, lift, n=6, bulge=.0, root=None):
         """Đường chạy trên da đầu từ hướng d0 tới d1."""
         a, b = unit(np.array(d0, float)), unit(np.array(d1, float)); w = math.acos(np.clip(a @ b, -1, 1)); r = []
         for t in np.linspace(0, 1, n):
-            d = (math.sin((1 - t) * w) * a + math.sin(t * w) * b) / math.sin(w); r.append(s.surf(d, lift + bulge * math.sin(t * math.pi)))
+            d = (math.sin((1 - t) * w) * a + math.sin(t * w) * b) / math.sin(w); r.append(s.surf(d, (lift + bulge * math.sin(t * math.pi)) if root is None else root + (lift - root) * smooth(0, .55, t) + bulge * math.sin(t * math.pi)))
         return r
     def dir_at(s, az, dz): return s.dir_line(az, dz)
     def dir_line(s, az, dz=.0):
         """Hướng từ tâm sọ tới chân tóc tại góc phương vị az (0 = trước mặt, dương = trái)."""
-        a = abs(az); z = np.interp(a, [0, .55, .95, 1.22, 1.45, 1.75, 2.2, 3.2], [.065, .070, .048, .004, .030, .002, -.055, -.072]) + dz + s.eye[2] - s.c[2]
+        a = abs(az); z = np.interp(a, [0, .55, .95, 1.22, 1.45, 1.75, 2.2, 3.2], [.072, .084, .050, .006, .030, .002, -.055, -.072]) + dz + s.eye[2] - s.c[2]
         return V(math.sin(az) * .085, -math.cos(az) * .1, z)
+    def wisps(s, anchor, part, n=84, span=1.42, L=(.26, .46)):
+        """Tóc con ở chân tóc trước: chỉ có thẻ mỏng, dài ngắn khác nhau, che chỗ lọn đặc trồi lên khỏi da đầu."""
+        for i in range(n):
+            az = -span + 2 * span * (i + rng.uniform(.1, .9)) / n; a = unit(s.dir_line(az, rng.uniform(-.004, .007))); b = unit(np.array(anchor, float)); e = unit(a + (b - a) * rng.uniform(*L) + V(rng.uniform(-.05, .05), 0, 0))
+            path = np.array(s.over(a, e, rng.uniform(.0035, .0075), n=9, root=.0006)); up = unit(path - s.c); S = unit(np.cross(unit(np.gradient(path, axis=0)), up)); t = np.linspace(0, 1, 9); hw = rng.uniform(.0045, .0085) * np.interp(t, [0, .3, 1], [.75, 1, .8]); q = np.linspace(-1, 1, 4)
+            c = grid(path[:, None] + S[:, None] * (q[None, :, None] * hw[:, None, None]), 'hair')
+            if (c.normals() * np.repeat(up, 4, 0)).sum() < 0: flip(c)
+            c.part = part; c.uv = np.stack([2 + len(s.cards) % 50 + np.tile(.02 + .96 * (q + 1) / 2, 9), np.repeat(t, 4)], 1); s.cards.append(rigid(c, 'head'))
     def swept(s, anchor, part, n=54, lift=.008, w=.0125, jitter=.0, skip=None):
         """Tóc chải ngược về điểm buộc."""
         out = []
         for i in range(n):
             az = -math.pi + (i + .5) / n * 2 * math.pi
             if skip and skip(az): continue
-            d0 = s.dir_line(az, .003 + rng.uniform(-.004, .010)); out.append(s.lock(s.over(d0, anchor, lift - .003 + rng.uniform(-.0015, .003), bulge=.004), w * rng.uniform(.85, 1.2), .0055, part, [(0, .04), (.16, 1), (.7, .8), (1, .45)]))
+            d0 = s.dir_line(az, .006 + rng.uniform(-.006, .011) + .013 * smooth(1.5, 1.1, abs(az))); out.append(s.lock(s.over(d0, anchor, lift - .003 + rng.uniform(-.0015, .003), bulge=.004, root=-.0065), w * rng.uniform(.85, 1.2), .0055, part, [(0, .6), (.2, 1), (.7, .8), (1, .45)]))
         for i in range(n // 2):
             az = -math.pi + (i + rng.uniform(.2, .8)) / (n // 2) * 2 * math.pi; d0 = unit(unit(s.dir_line(az, .0)) * .62 + unit(np.array(anchor)) * .38)
             if skip and skip(az): continue
@@ -476,9 +528,9 @@ class Hair:
         """Mai/tóc mái: spec = [(az gốc, az ngọn, độ dài, độ phồng)]"""
         out = []
         for a0, a1, L, bl in spec:
-            r = s.surf(s.dir_line(a0, .030), .006); d = V(math.sin(a1) * .088, -math.cos(a1) * .108, 0); pts = [s.surf(s.dir_line(a0 * .8, .058), .004), r + V(0, 0, .002) + unit(r - s.c) * bl * .5]
+            r = s.surf(s.dir_line(a0, .030), .006); d = V(math.sin(a1) * .088, -math.cos(a1) * .108, 0); pts = [s.surf(s.dir_line(a0 * .8, .058), -.006), r + V(0, 0, .002) + unit(r - s.c) * bl * .5]
             for t in (.3, .65, 1.): z = r[2] - L * len_ * t; q = s.c + d * (1.03 + bl * 5 * math.sin(t * 2.2)); pts.append(V(q[0] * (1 - .10 * t * t), q[1], z))
-            out.append(s.lock(pts, .0085, .0045, part, [(0, .4), (.3, 1), (.7, .75), (1, .05)], n=14))
+            out.append(s.lock(pts, .0085, .0045, part, [(0, .06), (.3, 1), (.7, .75), (1, .05)], n=16))
         return out
     def knot(s, anchor, part, r=.036, h=.052):
         d = unit(np.array(anchor, float)); b0 = s.surf(d, .006); out = []
@@ -493,17 +545,29 @@ class Hair:
 def hairstyles(H, which):
     out = []; up = V(0, .055, .11); back = V(0, .115, .055)
     if 'topknot' in which:   # Búi kiếm khách
-        p = 'hair:topknot'; out += [H.cap(part=p)] + H.swept(up, p); k, c, d, s1 = H.knot(up, p); out += k + H.fringe(p, [(1.06, 1.17, .150, .010), (-1.06, -1.17, .150, .010), (1.16, 1.26, .110, .008), (-1.16, -1.26, .110, .008)])
+        p = 'hair:topknot'; H.wisps(up, p); out += [H.cap(part=p)] + H.swept(up, p); k, c, d, s1 = H.knot(up, p); out += k + H.fringe(p, [(1.06, 1.17, .150, .010), (-1.06, -1.17, .150, .010), (1.16, 1.26, .110, .008), (-1.16, -1.26, .110, .008)])
         pin = tube([c - s1 * .085, c - s1 * .03, c + s1 * .03, c + s1 * .092], [.0022, .003, .003, .0045], [.0022, .003, .003, .0045], d, 'metal', 8); pin.part = p; j = ball(c + s1 * .098, .0085, 'gem', 10); j.part = p; out += [rigid(pin, 'head'), rigid(j, 'head')]
     if 'ponytail' in which:  # Đuôi ngựa cao, ngọc quan
-        p = 'hair:ponytail'; a = V(0, .095, .10); out += [H.cap(part=p)] + H.swept(a, p); b0 = H.surf(a, .006); d = unit(a)
+        p = 'hair:ponytail'; a = V(0, .095, .10); H.wisps(a, p); out += [H.cap(part=p)] + H.swept(a, p); b0 = H.surf(a, .006); d = unit(a)
         g = lathe([(.026, 0), (.030, .008), (.025, .020), (.028, .034), (.021, .038)], 'metal', seg=20); ang = math.atan2(d[1], d[2]); y, z = g.v[:, 1].copy(), g.v[:, 2].copy(); g.v[:, 1] = y * math.cos(ang) + z * math.sin(ang); g.v[:, 2] = -y * math.sin(ang) + z * math.cos(ang); g.v += b0; g.part = p; out.append(rigid(g, 'head'))
         for i in range(16):
             q = i / 16 * 2 * math.pi; r = .016 if i % 2 else .008; o = V(math.cos(q) * r, 0, math.sin(q) * r); sp = rng.uniform(.8, 1.25)
             out.append(H.lock([b0 + d * .02 + o, b0 + d * .070 + o * 1.7, b0 + V(o[0] * 3.2, .098, .012 + o[2] * 1.5), b0 + V(o[0] * 3.8, .122, -.115 * sp), b0 + V(o[0] * 3.2, .112, -.235 * sp), b0 + V(o[0] * 2., .095, -.36 * sp)], .0165, .010, p, [(0, .55), (.3, 1), (.7, .8), (1, .04)], n=16))
         out += H.fringe(p, [(1.04, 1.15, .165, .010), (-1.04, -1.15, .165, .010), (.62, 1.0, .098, .014), (.48, .86, .085, .015), (.34, .70, .070, .015), (-.55, -.95, .092, .013), (-.42, -.80, .076, .013)])
+    if 'swept' in which:     # Tóc trước vuốt bồng ra sau, buộc nhỏ sau gáy
+        p = 'hair:swept'; a = V(0, .110, .050); H.wisps(V(0, .02, .115), p, n=96, span=1.36, L=(.35, .62)); out += [H.cap(lift=.008, part=p)] + H.swept(a, p, lift=.004, w=.010, skip=lambda q: abs(q) < .9)
+        for i in range(92):
+            az = -1.30 + 2.60 * (i * .618 % 1) + rng.uniform(-.02, .02); f = max(.12, 1 - .52 * az * az); lift = (.017 + rng.uniform(-.005, .006)) * f; side = .10 + az * .45; r0 = H.surf(H.dir_line(az, rng.uniform(.010, .030)), -.005)
+            out.append(H.lock([r0, H.surf(unit(H.dir_line(az, .044)), lift * .5), H.surf(unit(V(math.sin(az) * .075 + side * .012, -.040, .115)), lift * .9), H.surf(unit(V(math.sin(az) * .062 + side * .02, .035, .115)), lift * .72), H.surf(unit(V(math.sin(az) * .045, .095, .080)), .013)], .0068 * rng.uniform(.7, 1.35), .0034, p, [(0, .12), (.22, .9), (.55, 1), (1, .3)], n=14, seg=6))
+        for sx in (-1, 1):
+            for i in range(9):   # tóc mai ngắn
+                az = sx * (1.10 + .035 * i); r = H.surf(H.dir_line(az, .026), .004); q = H.surf(H.dir_line(az, .002), .003); out.append(H.lock([r, q, q + V(sx * -.001, .002, -rng.uniform(.010, .018))], .0055, .0022, p, [(0, .3), (.4, 1), (1, .06)], n=8))
+        b0 = H.surf(a, .010); d = unit(a); ring = tube([b0 + V(math.cos(q) * .015, .006, math.sin(q) * .015) for q in np.linspace(0, 2 * math.pi, 21)], .005, .005, d, 'trim', 6, False); ring.part = p; out.append(rigid(ring, 'head'))
+        for i in range(12):
+            q = i / 12 * 2 * math.pi; r = .012 if i % 2 else .006; o = V(math.cos(q) * r, 0, math.sin(q) * r); sp = rng.uniform(.8, 1.2)
+            out.append(H.lock([b0 + o, b0 + d * .022 + o * 1.6, b0 + V(o[0] * 2.4, .036, -.070 * sp), b0 + V(o[0] * 1.8, .026, -.165 * sp)], .012, .008, p, [(0, .6), (.3, 1), (.7, .8), (1, .04)], n=12))
     if 'halfup' in which:    # Nửa búi nửa xõa
-        p = 'hair:halfup'; out += [H.cap(lift=.009, part=p)] + H.swept(up, p, skip=lambda a: abs(a) > 1.75); k, c, d, s1 = H.knot(up, p, .028, .040); out += k
+        p = 'hair:halfup'; H.wisps(up, p); out += [H.cap(lift=.009, part=p)] + H.swept(up, p, skip=lambda a: abs(a) > 1.75); k, c, d, s1 = H.knot(up, p, .028, .040); out += k
         for i in range(34):
             az = (1.42 + (i / 33) * (2 * math.pi - 2.84)); az = az if az < math.pi else az - 2 * math.pi; dn = V(math.sin(az) * .1, -math.cos(az) * .11, .0); s0 = unit(unit(H.dir_line(az, .055)) * .7 + unit(up) * .3); L = rng.uniform(.80, 1.12); r1 = H.surf(H.dir_line(az, .01), .013)
             e = H.c + dn * 1.13; back_ = max(0, -math.cos(az)); L *= 1 + 1.15 * smooth(.35, .8, back_); z1 = H.eye[2] - .10
@@ -521,10 +585,17 @@ def hairstyles(H, which):
             if abs(az) < .50: continue
             dn = V(math.sin(az) * .1, -math.cos(az) * .11, 0); e = H.c + dn * (1.10 + .05 * rng.random()); L = rng.uniform(.8, 1.15); z1 = H.eye[2] - .09; fr = 1 if abs(az) < 1.35 else 0; L *= 1 + 1.25 * smooth(.35, .8, -math.cos(az)); s0 = unit(unit(part_ + V(.006 * np.sign(az), 0, 0)) * .85 + unit(H.dir_line(az, .05)) * .15)
             out.append(H.lock([H.surf(s0, .007), H.surf(unit(unit(s0) + unit(H.dir_line(az, .04))), .015), H.surf(H.dir_line(az, .012), .016), V(e[0] * 1.04, e[1] + .006, z1), V(e[0] * 1.03, e[1] + .012 + .01 * (1 - fr), z1 - .10 * L), V(e[0] * .9, e[1] + .02 + .05 * (1 - fr), z1 - .215 * L)], .0150, .0065, p, [(0, .3), (.2, 1), (.75, .9), (1, .05)], n=16))
-    return out
+    return out + H.cards
 
 def headgear(H, kind, st, chest):
     p = 'gear:' + kind; out = []; e = H.eye; c = H.c
+    if kind == 'glasses':    # Kính tròn gọng mảnh
+        ex = abs(e[0]); ey = e[1] - .0235; R = .0225
+        for sx in (-1, 1):
+            c0 = V(sx * (ex + .001), ey, e[2] - .003); pts = [c0 + V(math.cos(q) * R, abs(math.cos(q)) * .002 + (.004 if math.cos(q) * sx > 0 else 0) * abs(math.cos(q)), math.sin(q) * R * .96) for q in np.linspace(0, 2 * math.pi, 41)]
+            m = tube(pts, .0013, .0013, V(0, -1, 0), 'horn', 7, False); m.part = p; out.append(rigid(m, 'head'))
+            a0 = c0 + V(sx * R, .004, .006); arm = tube([a0, V(sx * .077, e[1] + .012, e[2] + .004), V(sx * .081, e[1] + .060, e[2] + .003), V(sx * .080, e[1] + .092, e[2] - .012)], .0013, .0018, V(1, 0, 0), 'horn', 6); arm.part = p; out.append(rigid(arm, 'head'))
+        br = tube([V(-(ex - R + .001), ey, e[2] + .001), V(0, ey - .003, e[2] + .005), V(ex - R + .001, ey, e[2] + .001)], .0013, .0013, V(0, -1, 0), 'horn', 6); br.part = p; out.append(rigid(br, 'head')); return out
     if kind == 'hat':        # Nón lá đan nan, quai lụa
         o = (0, c[1] + .012, H.top - .040); prof = [(.300, .000), (.296, .010), (.24, .040), (.16, .088), (.08, .134), (.018, .164), (.0008, .168)]
         out.append(lathe(prof, 'straw', o, 56, 1, -.05)); out.append(flip(lathe([(r * .985, z - .007) for r, z in prof], 'straw2', o, 40, 1, -.05)))
@@ -567,9 +638,10 @@ def landmarks(body, eyes, H, face, W, k):
     def uv(x, z): a = ray(x, z)[0]; return [round(q, 5) for q in face_uv(np.array(a[0]), H.c, H.eye[2])]
     ec = eyes[0].v.mean(0); hw = np.ptp(eyes[0].v[:, 0]) / 2; up, lo = [], []
     for x in np.linspace(ec[0] - hw * 1.25, ec[0] + hw * 1.45, 34):
-        vis = [z for z in np.linspace(ec[2] - hw * 1.1, ec[2] + hw * 1.1, 70) if (lambda r: r[1][0] is not None and (r[0][0] is None or r[1][3] < r[0][3]))(ray(x, z))]
+        vis = [z for z in np.linspace(ec[2] - hw * 1.1, ec[2] + hw * 1.1, 220) if (lambda r: r[1][0] is not None and (r[0][0] is None or r[1][3] < r[0][3]))(ray(x, z))]
         if len(vis) >= 2: up.append(uv(x, max(vis) + .0009)); lo.append(uv(x, min(vis) - .0009))
-    L['lidUp'], L['lidLo'] = up, lo; L['eye'] = uv(ec[0], ec[2]); g = H.eye[2]
+    sm = lambda a: (lambda q: ([q.__setitem__(slice(1, -1), (q[:-2] + 2 * q[1:-1] + q[2:]) / 4) for _ in range(3)], q.round(5).tolist())[1])(np.array(a))   # bỏ răng cưa do tia rời rạc
+    L['lidUp'], L['lidLo'] = sm(up), sm(lo); L['eye'] = uv(ec[0], ec[2]); g = H.eye[2]
     f = lambda x, z: W(face.bend(np.array([[x, -.15, z]]), {}))[0]
     s = W(V(0, -.1, k['mouth']))[0]; mw = k['mw'] * (W(V(1, 0, 1.55))[0][0]); z0 = s[2]; sc = mw / k['mw']
     # Tìm khe môi: chỗ lõm sâu nhất trên đường giữa quanh vị trí ước lượng
@@ -586,7 +658,7 @@ def landmarks(body, eyes, H, face, W, k):
     L['lipLo'] = [uv(x * mw, zm(x * mw) - sc * .0095 * arc(x) ** 1.35) for x in X]; L['lipMid'] = [[(a[0] + b[0]) / 2, .5 + (zm(x * mw) - (H.eye[2] - .030)) / .26] for x, a, b in zip(X, L['lipUp'], L['lipLo'])]   # tia lọt vào khe môi nên lấy phương ngang từ hai môi
     L['brow'] = [uv(ec[0] + sc * dx, ec[2] + sc * dz) for dx, dz in ((-.0180, .0185), (-.006, .0215), (.007, .0238), (.019, .0232), (.0290, .0178))]
     L['cheek'] = uv(.047 * sc, z0 + .026 * sc); L['forehead'] = uv(0, ec[2] + .045 * sc); L['chin'] = uv(0, z0 - .028 * sc); L['nose'] = uv(0, z0 + .034 * sc); L['philtrum'] = uv(0, z0 + .0145 * sc)
-    a, b = uv(0, ec[2]), uv(.02, ec[2]); L['hairline'] = [uv(.0001 + x * .058 * sc, ec[2] + sc * (.066 - .010 * abs(x) ** 3)) for x in np.linspace(-1, 1, 15)]; L['perMeter'] = [(b[0] - a[0]) / .02, 1 / .26]
+    a, b = uv(0, ec[2]), uv(.02, ec[2]); L['hairline'] = [[round(q, 5) for q in face_uv(H.surf(H.dir_line(az, .0)), H.c, H.eye[2])] for az in np.linspace(-1.42, 1.42, 31)]; L['perMeter'] = [(b[0] - a[0]) / .02, 1 / .26]
     return L
 
 # ───────────────────────── Nướng AO, xuất ─────────────────────────
@@ -649,18 +721,25 @@ def export(name, ms, P, face, W, Winv, extras, morphs, H):
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_active_scene=True, export_yup=True, export_animations=False, export_extras=True, export_skins=True, export_morph=True, export_morph_normal=False, export_materials='EXPORT', export_vertex_color='ACTIVE', export_all_influences=False, export_apply=False)
     print(f'  {name}: {len(groups)} mảnh, {tris} tam giác, {os.path.getsize(path) // 1024} KB')
 
-MF = dict(smile=.7, eyeHeight=-.4, faceWidth=-.45, eyeSize=1.95, noseWidth=-1., noseHeight=-.35, mouthWidth=-.75, lips=.25, jaw=-.62, chinSharp=.7, cheek=.35, eyeTilt=.38, brow=-.35, ear=-.5)
-MM = dict(smile=.45, eyeHeight=-.2, faceWidth=-.25, eyeSize=1.25, noseWidth=-.85, noseHeight=.05, mouthWidth=-.55, lips=.05, jaw=-.30, chinSharp=.25, cheek=-.05, eyeTilt=.26, brow=.10, ear=-.5)
-STYLES = ['topknot', 'ponytail', 'halfup', 'wild', 'long']
+MF = dict(smile=1.05, seal=1.35, lidUp=.13, lidLo=.04, taper=.75, noseSlim=.5, bridge=.5, lipBack=.6, eyeHeight=-.4, faceWidth=-.35, eyeSize=1.05, noseWidth=-.6, noseHeight=.15, mouthWidth=-.45, lips=.05, jaw=-.5, chinSharp=.5, cheek=.15, eyeTilt=.45, brow=-.35, ear=-.5)
+MM = dict(smile=.8, seal=1.05, lidUp=.17, lidLo=.06, taper=.7, noseSlim=.7, bridge=.7, lipBack=.5, eyeHeight=-.2, faceWidth=-.35, eyeSize=.75, noseWidth=-.8, noseHeight=.5, mouthWidth=-.55, lips=-.1, jaw=-.5, chinSharp=.35, cheek=-.05, eyeTilt=.42, brow=-.45, ear=-.5)
+STYLES = ['topknot', 'swept', 'ponytail', 'halfup', 'wild', 'long']
 CHARS = {
-    'hero_m': dict(sex='m', tall=1.80, face=MM, hair=STYLES, gear=['hat'], bulk=1., sleeve='wide', morphs=True),
-    'hero_f': dict(sex='f', tall=1.74, face=MF, hair=STYLES, gear=['hat'], bulk=1., sleeve='wide', morphs=True, leg=1.09),
+    'hero_m': dict(sex='m', tall=1.80, face=MM, hair=STYLES, gear=['hat', 'glasses'], bulk=1., sleeve='wide', morphs=True),
+    'hero_f': dict(sex='f', tall=1.74, face=MF, hair=STYLES, gear=['hat', 'glasses'], bulk=1., sleeve='wide', morphs=True, leg=1.09),
     'bandit': dict(sex='m', tall=1.80, face={**MM, 'jaw': .5, 'brow': .9, 'noseWidth': .5}, hair=['wild'], gear=['bandana'], bulk=1.16, sleeve='short', pauldron=3, plate='leather', boot=.46, sash=False),
     'archer': dict(sex='m', tall=1.80, face=MM, hair=['topknot'], gear=[], bulk=.98, sleeve='tight', boot=.46, pauldron=2, plate='leather'),
     'assassin': dict(sex='f', tall=1.76, face=MF, hair=[], gear=['hood'], bulk=.98, sleeve='tight', boot=.46, leg=1.10),
-    'palm': dict(sex='m', tall=1.78, face={**MM, 'jaw': 1., 'brow': 1.2, 'faceWidth': .7, 'noseWidth': .9, 'eyeSize': .1}, hair=[], gear=['monk'], bulk=1.38, sleeve='short', pauldron=3, boot=.42, chestplate=False, head=.98, leg=1.0),
+    'palm': dict(sex='m', tall=1.78, face={**MM, 'jaw': 1., 'brow': 1.2, 'faceWidth': .7, 'noseWidth': .9, 'eyeSize': .07}, hair=[], gear=['monk'], bulk=1.38, sleeve='short', pauldron=3, boot=.42, chestplate=False, head=.98, leg=1.0),
     'lord': dict(sex='m', tall=1.82, face={**MM, 'jaw': -.4, 'chinSharp': .6, 'cheek': -.8, 'brow': .7, 'eyeTilt': .9}, hair=['long'], gear=['crown'], bulk=1.10, sleeve='wide', pauldron=4, chestplate=True, boot=.44, leg=1.10),
 }
+
+def dark_mouth(skin, body, L, H):
+    """Đánh dấu mặt trong khoang miệng bằng ao = 0 để game tô tối, khỏi lộ vệt sáng giữa hai môi."""
+    bv = body.bvh(); z0 = L['mouthZ']; v = skin.v
+    for i in np.flatnonzero((np.abs(v[:, 0]) < L['mouthW'] * 1.05) & (np.abs(v[:, 2] - z0) < .012) & (v[:, 1] < H.c[1])):
+        ys = [h[0][1] for dz in (-.0045, .0045) if (h := bv.ray_cast(Vector((v[i, 0], -1, z0 + dz)), Vector((0, 1, 0))))[0] is not None]
+        if ys and v[i, 1] > max(ys) + .0050: skin.ao[i] = 0.
 
 def make(name):
     st = CHARS[name]; print('▶', name); body, eyes, P, face, W, k = build_body(st['sex'], st); auto_weights(body, P); tr = Transfer(body); H = Hair(body, P, face, W)
@@ -672,7 +751,7 @@ def make(name):
     for g in st['gear']: ms += headgear(H, g, st, join([m.copy() for m in clothes if m.region in ('robe', 'trim', 'inner')] + [body.copy()]).bvh())
     for m in ms:
         if m.w is None: tr(m)
-    ms = [m for m in ms if len(m.f)]; bake_ao(ms); robe = next(m for m in ms if m.region == 'robe'); z = P['hips'][2] + .075; s = robe.v[np.abs(robe.v[:, 2] - z) < .02]; s = s[np.abs(s[:, 0]) < .24]
+    ms = [m for m in ms if len(m.f)]; bake_ao(ms); dark_mouth(skin, body, L, H); robe = next(m for m in ms if m.region == 'robe'); z = P['hips'][2] + .075; s = robe.v[np.abs(robe.v[:, 2] - z) < .02]; s = s[np.abs(s[:, 0]) < .24]
     ec = eyes[0].v.mean(0); extras = dict(face=L, eyeC=ec, eyeR=float(np.ptp(eyes[0].v[:, 0]) / 2), waist=[round(float(s[:, 0].max()), 4), round(float(-s[:, 1].min()), 4), round(float(s[:, 1].max()), 4), .075])
     export(name, ms, P, face, W, Winv, extras, st.get('morphs', False), H)
 

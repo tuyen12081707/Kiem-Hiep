@@ -63,7 +63,7 @@ describe.each(AREAS.map((a) => [a.id, a] as const))('khu vực %s', (_id, a) => 
   });
 });
 describe('kinh tế', () => {
-  it('Linh Thạch trên đường chính trước Boss cuối đủ mở cả bốn tuyệt kỹ', () => {
+  it('Linh Thạch trên đường chính trước Boss cuối đủ học mọi chiêu phải mua', () => {
     const total = AREAS.flatMap((a) => a.encounters).filter((e) => e.id !== 'huashan:1').flatMap((e) => e.spawns).reduce((s, x) => s + ENEMIES[x.kind].stones, 0);
     expect(total).toBeGreaterThanOrEqual(minimumCostAllSkills());
   });

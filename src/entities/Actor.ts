@@ -40,6 +40,8 @@ export abstract class Actor {
   vy = 0;
   grounded = true;
   alive = true;
+  /** Người chơi ở máy khác: mọi phán quyết về họ do máy đó làm. */
+  readonly remote: boolean = false;
   hp = 1; maxHp = 1;
   posture = 0; maxPosture = 1; postureRegen = 10; postureDelay = 0;
   brokenT = 0;
@@ -192,7 +194,7 @@ export abstract class Actor {
       const h = a.hands.length === 2 ? (a.t < a.windup + a.active * 0.5 ? 'R' : 'L') : a.hands[0];
       this.trail.push(this.blades[h].b1, this.blades[h].t1);
     }
-    this.rig.updateCloth(dt, this.pos.x, this.pos.y + this.liftY, this.pos.z);
+    this.rig.updateCloth(dt, this.pos.y + this.liftY);
   }
   /** Nội suy vị trí giữa hai tick để hình mượt ở mọi tần số quét. */
   interpolate(alpha: number, dt: number): void {

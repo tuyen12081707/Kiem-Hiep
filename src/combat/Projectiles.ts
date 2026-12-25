@@ -19,7 +19,7 @@ export class Projectiles {
   constructor(private readonly ctx: GameContext) {
     const dartGeo = new THREE.OctahedronGeometry(0.09).scale(0.55, 0.55, 3.2), ring = new THREE.TorusGeometry(0.07, 0.015, 6, 12).translate(0, 0, -0.28), cg = crescentGeometry();
     const steel = pbr({ color: 0xd9dfe6, metalness: 0.9, roughness: 0.25, emissive: 0xff4422, emissiveIntensity: 1.4 });
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 30; i++) {
       const type = i < 14 ? 'dart' : 'crescent';
       let mesh: THREE.Object3D;
       if (type === 'dart') { mesh = new THREE.Group(); mesh.add(new THREE.Mesh(dartGeo, steel), new THREE.Mesh(ring, steel)); }
@@ -57,6 +57,12 @@ export class Projectiles {
     s.mesh.position.copy(s.pos);
     s.mesh.rotation.set(-Math.asin(Math.max(-1, Math.min(1, s.vel.y / (s.vel.length() || 1)))), Math.atan2(s.vel.x, s.vel.z), 0, 'YXZ');
   }
+  /** Chém rụng ám khí và kiếm khí của địch lọt vào vòng tròn. Trả về chỗ vừa chặn. */
+  deflect(x: number, z: number, r: number): THREE.Vector3 | null {
+    let at: THREE.Vector3 | null = null;
+    for (const s of this.shots) if (s.active && s.src.team === 'enemy' && !s.reflected && Math.hypot(s.pos.x - x, s.pos.z - z) < r) { at = s.pos.clone(); this.kill(s); }
+    return at;
+  }
   private kill(s: Shot): void { s.active = false; s.mesh.visible = false; }
   clear(): void { for (const s of this.shots) this.kill(s); }
 
@@ -87,7 +93,7 @@ export class Projectiles {
       for (const t of [...targets]) {
         if (!s.active || !t.alive || s.hit.has(t)) continue;
         if (Math.hypot(t.pos.x - s.pos.x, t.pos.z - s.pos.z) > s.radius + t.radius) continue;
-        const dy = s.pos.y - t.pos.y;
+        const dy = s.pos.y - t.pos.y - t.liftY;
         if (dy < -0.5 || dy > t.height + 0.4) continue;
         s.hit.add(t);
         const src = s.reflected ? ctx.player : s.src;

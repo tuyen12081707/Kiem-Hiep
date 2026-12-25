@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SKILLS } from '../core/balance';
+import { CHEAT, POWER, REALM, REALMS, SKILLS } from '../core/balance';
 import { EventBus } from '../core/EventBus';
 import { damp, wrapAngle } from '../core/math';
 import type { AreaId, EnemyKind, SkillId, UpgradeId } from '../core/types';
@@ -9,12 +9,17 @@ import { SkillSystem } from '../combat/SkillSystem';
 import { AudioSynth, type Sfx } from '../engine/AudioSynth';
 import { CameraRig } from '../engine/CameraRig';
 import { GameEngine } from '../engine/GameEngine';
+import { PATHS, TALENTS, TRIAL, type TalentId } from '../core/build';
+import type { Setup } from '../ui/AvatarPanel';
+import { goFullscreen, keyName, TOUCH } from '../engine/device';
+import { showFps } from '../ui/fpsMeter';
 import { InputManager } from '../engine/InputManager';
 import { newProgress, type Progress, type Settings } from '../engine/SaveStore';
 import { defaultAvatar, type Avatar } from '../entities/Avatar';
 import { createEnemy, type Enemy } from '../entities/EnemyFactory';
 import { Player } from '../entities/Player';
 import { SpiritStones } from '../entities/SpiritStones';
+import { SpellFx } from '../fx/SpellFx';
 import { SwordDrops } from '../fx/SwordDrops';
 import { U } from '../engine/materials';
 import { JADE, VfxSystem } from '../fx/VfxSystem';
@@ -24,10 +29,14 @@ import type { CollisionWorld } from '../world/Collision';
 import { WorldBuilder } from '../world/WorldBuilder';
 import type { GameContext, GameEvents } from './context';
 import { Encounters } from './Encounters';
+import { Duel, DUEL_AREA, duelProgress } from './Duel';
+import { PK } from '../net/wire';
 
 export type GameState = 'loading' | 'title' | 'avatar' | 'playing' | 'paused' | 'cultivate' | 'dead' | 'ending' | 'victory';
 const AREA_NAMES: Record<AreaId, string> = { bamboo: 'Rừng Trúc Thanh Phong', temple: 'Cổ Tự Hoang Phế', huashan: 'Đỉnh Hoa Sơn' };
-const K = (k: string): string => `<kbd>${k}</kbd>`;
+/** Điện thoại đang cầm dọc. Máy tính bảng cầm dọc vẫn đủ chỗ nên không tính. Phải khớp với media query của .turn. */
+const UPRIGHT = TOUCH ? window.matchMedia('(orientation: portrait) and (max-width: 600px)') : null;
+const K = (k: string): string => `<kbd>${keyName(k)}</kbd>`;
 
 /** Điều phối: máy trạng thái, vòng đời khu vực, lock-on, tiến trình và nối sự kiện sang UI/âm thanh. */
 export class Game implements GameContext {
@@ -39,6 +48,7 @@ export class Game implements GameContext {
   readonly world: WorldBuilder;
   readonly vfx: VfxSystem;
   readonly swordDrops: SwordDrops;
+  readonly spells: SpellFx;
   readonly combat: CombatSystem;
   readonly skills: SkillSystem;
   readonly projectiles: Projectiles;
@@ -46,16 +56,19 @@ export class Game implements GameContext {
   readonly player: Player;
   readonly enemies: Enemy[] = [];
   lockTarget: Enemy | null = null;
+  duel: Duel | null = null;
+  private rankT = 0;
   state: GameState = 'loading';
   readonly ui: UIManager;
   private readonly encounters: Encounters;
   private progress: Progress = newProgress();
   private settings: Settings;
   private titleAngle = 0.9;
-  private readonly avatarView = { yaw: 0, close: true, k: 1 };
+  private readonly avatarView = { yaw: 0, close: true, hero: false, k: 1, side: 1 };
   private avatarNew = true;
   private pendingAvatar: { a: Avatar; faceOnly: boolean } | null = null;
   private timer = 0;
+  private freeLook = false;
   private lockLostAt = -1e9;
   private readonly hinted = new Set<string>();
   private readonly camLock = { pos: new THREE.Vector3(), height: 1.8 };
@@ -67,8 +80,10 @@ export class Game implements GameContext {
     this.settings = this.input.loadSettings();
     this.world = new WorldBuilder(this.engine);
     this.world.load('title');
-    this.vfx = new VfxSystem(this.engine.scene, this.engine.points[4]);
-    this.swordDrops = new SwordDrops(this.engine.scene);
+    this.vfx = new VfxSystem(this.engine.scene, this.engine.points[this.engine.points.length - 1]);
+    this.swordDrops = new SwordDrops(this.engine.scene, 12);
+    this.spells = new SpellFx(this.engine.scene, (x, z) => this.collision.heightAt(x, z));
+    this.vfx.ground = (x, z) => this.collision.heightAt(x, z);
     this.combat = new CombatSystem(this);
     this.skills = new SkillSystem(this);
     this.projectiles = new Projectiles(this);
@@ -76,19 +91,25 @@ export class Game implements GameContext {
     this.stones = new SpiritStones(this);
     this.encounters = new Encounters(this);
     this.ui = new UIManager(uiEl, {
-      start: () => this.openAvatar(true), editAvatar: () => this.openAvatar(false),
-      avatar: { change: (a, faceOnly) => this.previewAvatar(a, faceOnly), done: (a) => this.finishAvatar(a), cancel: () => this.closeAvatar(), view: (v) => { this.avatarView.yaw += v.yaw ?? 0; if (v.close !== undefined) this.avatarView.close = v.close; } },
-      continueGame: () => this.begin(this.input.loadProgress() ?? newProgress()),
-      newJourney: () => this.begin({ ...this.snapshot(), area: 'bamboo', cleared: [], finished: false }),
+      start: () => { goFullscreen(); void this.openAvatar(true); }, editAvatar: () => void this.openAvatar(false),
+      avatar: { change: (a, faceOnly) => this.previewAvatar(a, faceOnly), done: (a, s) => this.finishAvatar(a, s), cancel: () => void this.closeAvatar(), view: (v) => { this.avatarView.yaw += v.yaw ?? 0; if (v.hero !== undefined) this.avatarView.hero = v.hero; if (v.close !== undefined) this.avatarView.close = v.close; } },
+      continueGame: () => { if (this.state === 'title') this.begin(this.input.loadProgress() ?? newProgress()); },
+      newJourney: () => { if (this.state === 'victory') this.begin({ ...this.snapshot(), area: 'bamboo', cleared: [], finished: false, cycle: this.progress.cycle + 1 }); },
       resume: () => this.resume(), toTitle: () => void this.toTitle(), respawn: () => void this.respawn(),
-      closeCultivate: () => this.closeCultivate(), buy: (id) => this.buy(id), learn: (id) => this.learn(id), breakthrough: () => this.breakthrough(),
+      closeCultivate: () => this.closeCultivate(), buy: (id) => this.buy(id), learn: (id) => this.learn(id), breakthrough: () => this.breakthrough(), talent: (id) => this.talent(id), pill: () => { if (this.player.buyPill()) { this.audio.play('upgrade'); this.ui.renderCultivate(this.player); this.save(); } },
+      touch: { press: (a) => this.input.active && this.input.press(a), setStick: (f, r, s) => this.input.setStick(f, r, s), setTouch: (h, on) => this.input.setTouch(h, on), addLook: (x, y) => this.input.addLook(x, y), ui: (a) => this.input.onUiAction(a) },
+      cheat: (code) => this.cheat(code), duel: (room, name) => this.openDuel(room, name),
       settings: (s) => this.applySettings(s), click: () => { this.audio.unlock(); this.audio.play('ui'); },
     }, this.settings);
     this.applySettings(this.settings);
     this.wireEvents();
-    window.addEventListener('pointerdown', () => this.audio.unlock());
+    for (const k of ['pointerdown', 'touchend'] as const) window.addEventListener(k, () => this.audio.unlock());
+    UPRIGHT?.addEventListener('change', () => this.turned());
+    // Có cuộc gọi hay chuyển ứng dụng thì tự tạm dừng
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'playing') this.pause(); if (this.duel) this.watchHidden(); });
     window.addEventListener('keydown', () => this.audio.unlock());
   }
+  get cycle(): number { return this.progress.cycle; }
   get collision(): CollisionWorld { return this.world.area.collision; }
 
   async boot(): Promise<void> {
@@ -96,9 +117,12 @@ export class Game implements GameContext {
     this.engine.start({ fixed: (dt) => this.fixed(dt), frame: (dt, a) => this.frame(dt, a), breakFreeze: () => this.state === 'playing' && this.player.alive && (this.input.peek('jump') || this.input.peek('dodge') || this.input.peek('guard')) });
     await Promise.all([document.fonts.ready, this.warmUp()]);
     this.enterTitle();
+    if (new URLSearchParams(location.search).has('fps')) showFps(this.engine);
   }
   /** Dựng tạm một lần các hiệu ứng để shader được compile trước khi vào trận. */
   private async warmUp(): Promise<void> {
+    // Thiếu bộ hiệu ứng này game vẫn chơi được nên không để nó chặn cửa vào
+    await this.spells.shows.load().catch((e: unknown) => console.warn('Không tải được hiệu ứng', e));
     this.vfx.ghost(this.player.rig, JADE, 0.01);
     await this.engine.warmUp();
   }
@@ -109,6 +133,7 @@ export class Game implements GameContext {
     this.player.rig.setVisible(false);
     this.engine.paused = false;
     this.input.active = false;
+    this.ui.releaseTouch();
     this.input.releaseLock();
     this.audio.duck(false);
     this.audio.setMode('title');
@@ -117,24 +142,80 @@ export class Game implements GameContext {
     this.ui.showTitle(save, save ? AREA_NAMES[save.area] : '');
     this.ui.setFade(false);
   }
-  private async toTitle(): Promise<void> {
+  private async toTitle(why = ''): Promise<void> {
+    if (this.state === 'loading' || this.state === 'title') return;
     this.state = 'loading';
     this.engine.paused = false;
     this.input.active = false;
+    this.ui.releaseTouch();
     await this.fadeOut();
     this.clearArea(); // nhặt nốt Linh Thạch còn trên đất rồi mới lưu
+    if (this.duel) { const d = this.duel; void d.stop(); this.ui.ranks(null); this.engine.steady = false; }
     this.save();
+    this.duel = null;
     this.ui.hideScreens();
     this.world.load('title');
     await this.engine.warmUp();
     this.enterTitle();
+    if (why) this.ui.openDuel(why);
   }
+  // ───────────── Tỷ thí qua mạng ─────────────
+  /** Vào võ đài. Bản lưu chỉ được đọc, không ghi trong suốt trận. Trả về câu báo lỗi nếu không vào được. */
+  private async openDuel(room: string, name: string): Promise<string | null> {
+    if (this.state !== 'title') return null;
+    this.state = 'loading';
+    const p = duelProgress(this.input.loadProgress(), name);
+    let duel: Duel;
+    try {
+      const { Link } = await import('../net/link'), link = await Link.join(room, name, JSON.stringify(p.avatar));
+      await this.fadeOut('Võ Đài Hoa Sơn');
+      this.progress = p;
+      this.player.loadFrom(p);
+      duel = this.duel = new Duel(this, link, name);
+    } catch (e) {
+      this.state = 'title';
+      if (e instanceof Error && e.name === 'LinkError') return e.message;
+      console.warn('Không vào được võ đài', e);
+      return 'Không nối được máy chủ. Kiểm tra mạng rồi thử lại.';
+    }
+    // Rớt mạng ngay trong lúc đang tải thì đợi tải xong mới quay ra được
+    let lost = false;
+    duel.onLost = () => { lost = true; void this.toTitle('Mất kết nối với võ đài'); };
+    this.engine.steady = true;
+    this.clearArea();
+    this.ui.hideScreens();
+    this.world.load(DUEL_AREA);
+    this.player.rig.setVisible(true);
+    this.encounters.setup([], new Set());
+    this.vfx.prepareGhosts(this.player.rig);
+    duel.start();
+    this.ui.objective(link(room, duel.link.room));
+    await this.engine.warmUp();
+    if (this.duel !== duel) return null;
+    if (lost) { this.state = 'playing'; void this.toTitle('Mất kết nối với võ đài'); return null; }
+    this.ui.showHud(true);
+    this.ui.setFade(false);
+    this.ui.areaBanner('Võ Đài Hoa Sơn', 'Lấy võ kết bạn');
+    this.audio.setMode('combat');
+    this.play();
+    if (document.hidden) { this.pause(); this.watchHidden(); }
+    return null;
+  }
+  private hiddenAt = 0;
+  /** Ẩn tab quá lâu thì nhường chỗ, tránh đứng im bất tử trong võ đài. */
+  private watchHidden(): void {
+    this.hiddenAt = document.hidden ? performance.now() : 0;
+    if (document.hidden) setTimeout(() => { if (this.duel && this.hiddenAt && performance.now() - this.hiddenAt > PK.hiddenKick - 200) void this.toTitle('Rời võ đài vì vắng mặt quá lâu'); }, PK.hiddenKick);
+  }
+
   // ───────────── Dung mạo ─────────────
-  private openAvatar(fresh: boolean): void {
+  private async openAvatar(fresh: boolean): Promise<void> {
     if (this.state !== 'title') return;
     const save = this.input.loadProgress();
     this.avatarNew = fresh || !save;
-    this.state = 'avatar';
+    this.state = 'loading';
+    await this.fadeOut();
+    this.world.load('stage');
     const a = save?.avatar ?? defaultAvatar();
     U.uNear.value = 0.05;
     this.player.setAvatar(a);
@@ -143,27 +224,39 @@ export class Game implements GameContext {
     this.player.rig.stop(0.01);
     this.player.rig.setVisible(true);
     this.avatarView.yaw = 0;
-    this.avatarView.k = 1;
-    this.ui.openAvatar(a, this.avatarNew ? 'Nhập giang hồ' : 'Lưu dung mạo');
+    // Bản lưu cũ chưa chọn đường tu thì được chọn một lần khi vào đây
+    const choose = this.avatarNew || !save?.path;
+    this.avatarView.k = this.avatarView.side = choose ? 0 : 1;
+    this.ui.openAvatar(a, this.avatarNew ? 'Nhập giang hồ' : 'Lưu dung mạo', choose, this.avatarNew);
+    this.flushAvatar();
+    await this.engine.warmUp();
+    this.state = 'avatar';
+    this.ui.setFade(false);
   }
   private previewAvatar(a: Avatar, faceOnly: boolean): void {
     // Gộp nhiều thay đổi trong cùng một khung hình
     this.pendingAvatar = { a, faceOnly: faceOnly && (this.pendingAvatar?.faceOnly ?? true) };
   }
-  private closeAvatar(): void {
+  private flushAvatar(): void { if (this.pendingAvatar) { this.player.setAvatar(this.pendingAvatar.a, this.pendingAvatar.faceOnly); this.pendingAvatar = null; } }
+  private async closeAvatar(): Promise<void> {
     if (this.state !== 'avatar') return;
     this.pendingAvatar = null;
     U.uNear.value = NEAR_FADE;
+    this.state = 'loading';
+    await this.fadeOut();
+    this.player.rig.setVisible(false);
+    this.world.load('title');
+    await this.engine.warmUp();
     this.enterTitle();
   }
-  private finishAvatar(a: Avatar): void {
+  private finishAvatar(a: Avatar, setup: Setup | null): void {
     if (this.state !== 'avatar') return;
-    this.pendingAvatar = null;
-    U.uNear.value = NEAR_FADE;
-    if (this.avatarNew) { this.begin({ ...newProgress(), avatar: a }); return; }
+    const born = setup ? { ...setup, seed: 1 + Math.floor(Math.random() * 999999) } : {}, gift = setup && PATHS[setup.path].gift;
+    const grow = (p: Progress): Progress => ({ ...p, ...born, avatar: a, skills: gift && !p.skills.includes(gift) ? [...p.skills, gift] : p.skills });
+    if (this.avatarNew) { this.pendingAvatar = null; U.uNear.value = NEAR_FADE; this.begin(grow(newProgress())); return; }
     const save = this.input.loadProgress();
-    if (save) this.input.saveProgress({ ...save, avatar: a });
-    this.enterTitle();
+    if (save) this.input.saveProgress(grow(save));
+    void this.closeAvatar();
   }
   private begin(p: Progress): void {
     // Bản lưu đã thắng game: đi tiếp từ khu vực cuối với Boss hồi sinh
@@ -188,6 +281,7 @@ export class Game implements GameContext {
     this.projectiles.clear();
     this.swordDrops.clear();
     this.skills.reset();
+    this.spells.clear();
     this.vfx.clear();
     this.engine.clearEffects();
     this.world.setBloodMoon(false);
@@ -196,6 +290,7 @@ export class Game implements GameContext {
   private async enterArea(id: AreaId): Promise<void> {
     this.state = 'loading';
     this.input.active = false;
+    this.ui.releaseTouch();
     this.input.clear();
     await this.fadeOut(AREA_NAMES[id]);
     this.clearArea();
@@ -213,7 +308,7 @@ export class Game implements GameContext {
     this.ui.setFade(false);
     this.ui.areaBanner(a.name, a.subtitle);
     this.play();
-    if (id === 'bamboo') this.hint('move', `${K('W')} ${K('A')} ${K('S')} ${K('D')} di chuyển, chuột để xoay nhìn.<br>${K('Chuột trái')} ra kiếm, ${K('Space')} khinh công, ${K('Shift')} né tránh.`, 12);
+    if (id === 'bamboo') this.hint('move', TOUCH ? `Đặt ngón cái trái để chạy, đẩy mạnh để chạy nhanh. Vuốt nửa phải để xoay nhìn.<br>Giữ ${K('Chuột trái')} để đánh liên hoàn.` : `${K('W')} ${K('A')} ${K('S')} ${K('D')} di chuyển, chuột để xoay nhìn.<br>${K('Chuột trái')} ra kiếm, ${K('Space')} khinh công, ${K('Shift')} né tránh.`, 12);
   }
   private spawnPlayer(): void {
     const s = this.world.area.spawn;
@@ -227,6 +322,7 @@ export class Game implements GameContext {
     this.input.clear();
     this.input.active = true;
     this.audio.duck(false);
+    if (UPRIGHT?.matches) this.turned();
   }
   private async respawn(): Promise<void> {
     if (this.state !== 'dead') return;
@@ -245,14 +341,22 @@ export class Game implements GameContext {
   private pause(): void {
     if (this.state !== 'playing') return;
     this.state = 'paused';
-    this.engine.paused = true;
+    // Trong võ đài thời gian không dừng cho riêng ai
+    this.engine.paused = !this.duel;
     this.input.active = false;
+    this.ui.releaseTouch();
     this.input.clear();
     this.input.releaseLock();
     this.audio.duck(true);
     this.save();
     this.ui.showPause('pause');
   }
+  /** Điện thoại đổi chiều: cầm dọc thì tạm dừng, xoay ngang lại thì chơi tiếp luôn. */
+  private turned(): void {
+    if (UPRIGHT?.matches) { if (this.state === 'playing') { this.pause(); this.turnPaused = true; } }
+    else if (this.turnPaused) { this.turnPaused = false; this.resume(); }
+  }
+  private turnPaused = false;
   private resume(): void {
     if (this.state !== 'paused') return;
     this.ui.hidePause();
@@ -262,10 +366,15 @@ export class Game implements GameContext {
 
   // ───────────── Tu luyện ─────────────
   private openCultivate(): void {
-    if (this.state !== 'playing' || !this.player.alive || !this.player.grounded) return;
+    if (this.state !== 'playing' || !this.player.alive) return;
+    if (this.duel) { this.ui.notice('Trong võ đài không thể đả tọa tu luyện', 'warn'); return; }
+    if (this.player.state === 'fly') this.player.land();
+    if (!this.player.grounded) return;
+    if (this.skills.arts.inTrial) { this.ui.notice('Thiên kiếp chưa qua, giữ vững đạo tâm', 'warn'); this.audio.play('deny'); return; }
     if (this.inCombat) { this.ui.notice('Sát khí còn quanh đây, chưa thể đả tọa', 'warn'); this.audio.play('deny'); return; }
     this.state = 'cultivate';
     this.input.active = false;
+    this.ui.releaseTouch();
     this.input.clear();
     this.input.releaseLock();
     this.audio.duck(true);
@@ -280,6 +389,18 @@ export class Game implements GameContext {
     this.save();
     this.input.requestLock();
     this.play();
+  }
+  /** Trả về lời báo cho hộp nhập. Ở màn hình chính thì cộng thẳng vào bản lưu. */
+  private cheat(code: string): { ok: boolean; text: string } {
+    if (this.duel) return { ok: false, text: 'Võ đài không nhận mật lệnh' };
+    if (code.trim().toLowerCase() !== CHEAT.code) return { ok: false, text: 'Mật lệnh không đúng' };
+    if (this.state === 'title') {
+      const save = this.input.loadProgress();
+      if (!save) return { ok: false, text: 'Hãy bắt đầu hành tẩu trước rồi nhập lại' };
+      this.input.saveProgress({ ...save, stones: CHEAT.stones });
+    } else { this.player.stones = CHEAT.stones; this.save(); }
+    this.audio.play('upgrade');
+    return { ok: true, text: `Đã nhận đủ ${CHEAT.stones} Linh Thạch` };
   }
   private buy(id: UpgradeId): void {
     if (!this.player.buyUpgrade(id)) return;
@@ -296,14 +417,47 @@ export class Game implements GameContext {
     this.vfx.ring(this.player.pos.x, this.player.pos.y, this.player.pos.z, 4, JADE, 0.9);
     this.save();
   }
+  private talent(id: TalentId): void {
+    if (!this.player.pickTalent(id)) return;
+    this.audio.play('breakthrough', 0.8);
+    this.vfx.aura(this.player.pos, JADE, 60, 2, true);
+    this.ui.renderCultivate(this.player);
+    this.ui.notice(`Ngộ đạo: ${TALENTS[id].name}`, 'gold');
+    this.save();
+  }
+  /** Cảnh giới có thiên kiếp thì phải vượt xong mới lên, chết hay thoát giữa chừng coi như chưa độ. */
   private breakthrough(): void {
+    const next = REALMS[this.player.realm + 1];
+    if (!next || !this.player.canBreakthrough()) return;
+    if (!next.tribulation) { this.ascend(); return; }
+    const pills = this.player.build.pills;
+    this.player.build.pills = 0;
+    this.closeCultivate();
+    this.skills.arts.tribulation(next.tribulation, pills, (ok) => {
+      const p = this.player;
+      if (ok) { this.ascend(); this.hint('talent', `Cảnh giới mới mở ra một lần <b>ngộ đạo</b>: vào ${K('C')} để chọn thiên phú.`, 9); return; }
+      const lost = Math.round(next.cost * TRIAL.lose);
+      p.stones = Math.max(0, p.stones - lost);
+      p.hp = Math.max(1, Math.min(p.hp, Math.round(p.maxHp * 0.2)));
+      p.mp = 0;
+      this.engine.hurtFlash(1);
+      this.audio.play('guardBreak');
+      this.ui.notice(`Độ kiếp thất bại, trọng thương, tiêu tan ${lost} linh thạch`, 'warn');
+      this.save();
+    });
+  }
+  private ascend(): void {
     if (!this.player.breakthrough()) return;
     this.audio.play('breakthrough');
     this.world.flash(0.9);
     this.vfx.ring(this.player.pos.x, this.player.pos.y, this.player.pos.z, 7, JADE, 1.1);
     this.vfx.aura(this.player.pos, JADE, 90, 2.4, true);
-    this.ui.renderCultivate(this.player);
+    if (this.state === 'cultivate') this.ui.renderCultivate(this.player);
     this.save();
+    const r = REALMS[this.player.realm];
+    this.ui.notice(`Đột phá ${r.name}: ${r.power}`, 'gold');
+    if (this.player.realm === REALM.fly) this.hint('fly', `Đã kết đan, có thể <b>ngự kiếm phi hành</b>: nhấn ${K('H')} để đạp kiếm bay, giữ ${K('Space')} lên cao, giữ ${K('Chuột phải')} hạ thấp.`, 14);
+    if (this.player.realm === REALM.rebirth) this.hint('dharma', `Nguyên Anh đã thành: nhấn ${K('N')} để triệu <b>Pháp Tướng</b>.`, 12);
   }
   /** Nghỉ ở bồ đoàn: hồi đầy, nạp linh tửu, lưu, và quái thường xuất hiện lại để có thể luyện thêm. */
   private rest(): void {
@@ -322,9 +476,9 @@ export class Game implements GameContext {
   // ───────────── Tiến trình ─────────────
   private snapshot(): Progress {
     const p = this.player;
-    return { ...this.progress, stones: p.stones, realm: p.realm, upgrades: { ...p.upgrades }, skills: [...p.skills] };
+    return { ...this.progress, stones: p.stones, realm: p.realm, upgrades: { ...p.upgrades }, skills: [...p.skills], ...p.build, roots: { ...p.build.roots }, talents: [...p.build.talents] };
   }
-  private save(): void { if (this.state !== 'title') { this.progress = this.snapshot(); this.input.saveProgress(this.progress); } }
+  private save(): void { if (this.state !== 'title' && !this.duel) { this.progress = this.snapshot(); this.input.saveProgress(this.progress); } }
   private updatePortal(): void {
     const a = this.world.area, open = a.encounters.every((e) => this.progress.cleared.includes(e.id));
     if (a.portal) a.portal.active = open;
@@ -343,34 +497,38 @@ export class Game implements GameContext {
 
   private wireEvents(): void {
     const { events, ui } = this;
-    this.input.bindAutosave(() => (this.state === 'playing' || this.state === 'paused' || this.state === 'cultivate' ? this.snapshot() : null));
+    this.input.bindAutosave(() => (!this.duel && (this.state === 'playing' || this.state === 'paused' || this.state === 'cultivate') ? this.snapshot() : null));
     this.input.onLockLost = () => { this.lockLostAt = performance.now(); this.pause(); };
     this.input.onUiAction = (a) => {
       if (a === 'cultivate') { if (this.state === 'cultivate') this.closeCultivate(); else this.openCultivate(); return; }
+      if (a === 'cheat') { if (this.state === 'playing') this.pause(); if (this.state === 'paused' || this.state === 'title') ui.openCheat(); return; }
       // Vài trình duyệt gửi cả phím Esc lẫn sự kiện mất khóa chuột: bỏ qua phím ngay sau đó
       if (performance.now() - this.lockLostAt < 300) return;
+      if (ui.closeCheat()) return;
       if (this.state === 'playing') this.pause();
       else if (this.state === 'paused') this.resume();
       else if (this.state === 'cultivate') this.closeCultivate();
-      else if (this.state === 'avatar') this.closeAvatar();
+      else if (this.state === 'avatar') void this.closeAvatar();
       else if (this.state === 'title' && ui.helpOpen) ui.hidePause();
     };
     this.world.onThunder = (d) => { const wait = d * 6; setTimeout(() => { if (this.state !== 'paused') this.audio.play('thunder', Math.max(0.12, 0.62 - d / 420)); }, wait); };
     events.on('damage', (d) => ui.damage(d));
     events.on('skill', (s) => { if (s.id !== 'dash') ui.callout(s.name, s.id === 'boss'); else ui.callout(s.name, false); });
-    events.on('danger', ({ actor }) => { ui.danger(actor); this.hint('danger', `<b>NGUY</b> là đòn không thể đỡ hay gạt. Nhấn ${K('Shift')} để né khi địch lao tới.`); });
+    events.on('danger', ({ actor }) => { ui.danger(actor); if (this.player.realm >= REALM.sense) this.engine.slowMotion(POWER.sense.time, POWER.sense.scale); this.hint('danger', `<b>NGUY</b> là đòn không thể đỡ hay gạt. Nhấn ${K('Shift')} để né khi địch lao tới.`); });
     events.on('notice', (n) => ui.notice(n.text, n.tone));
     events.on('stones', () => { ui.bumpStones(); if (!this.player.skills.has('wave') && this.player.stones >= SKILLS.wave.cost) this.hint('cultivate', `Đã đủ Linh Thạch để lĩnh ngộ ${SKILLS.wave.name}. Nhấn ${K('C')} khi ngoài trận để tu luyện.`, 12); });
     events.on('parry', () => { this.progress.parries++; });
     events.on('enemyBroken', () => this.hint('broken', `Địch đã gãy thế! Áp sát rồi nhấn ${K('Chuột trái')} để tung <b>Phá Thế</b>.`));
     events.on('enemyDied', ({ enemy }) => {
       this.progress.kills++;
+      const f = this.player.mods.feast, q = this.player;
+      if (f && q.alive) { q.hp = Math.min(q.maxHp, q.hp + q.maxHp * f); q.mp = Math.min(q.maxMp, q.mp + q.maxMp * f); }
       if (enemy.def.boss) { this.engine.slowMotion(1.6, 0.25); this.cam.kick(-10); }
       if (enemy === this.lockTarget) this.retarget();
       if (enemy.kind === 'bloodSwordLord') this.finale();
     });
     events.on('phase2', () => { this.audio.setMode('boss2'); ui.callout('Huyết Nguyệt Giáng Thế', true); });
-    events.on('playerDied', () => { if (this.state !== 'playing') return; this.state = 'dead'; this.timer = 2.1; this.input.active = false; this.progress.deaths++; this.audio.setMode('silent'); this.audio.play('gong', 0.7); this.save(); });
+    events.on('playerDied', () => { if (this.duel) { this.duel.died(); return; } if (this.state !== 'playing') return; this.state = 'dead'; this.timer = 2.1; this.input.active = false; this.ui.releaseTouch(); this.progress.deaths++; this.audio.setMode('silent'); this.audio.play('gong', 0.7); this.save(); });
     this.encounters.onEngaged = (e) => this.onEngaged(e);
     this.encounters.onCleared = (e) => this.onCleared(e);
   }
@@ -378,13 +536,14 @@ export class Game implements GameContext {
     if (e.boss) { this.audio.play('gong'); const b = this.encounters.boss; if (b) { this.ui.areaBanner(b.def.name, b.def.title ?? '', true); this.ui.objective(`Đánh bại ${b.def.name}`); this.lockTarget = b; } this.save(); }
     if (e.id === 'bamboo:0') this.hint('guard', `Giữ ${K('Chuột phải')} để đỡ. Nhấn đúng lúc kiếm chạm để <b>gạt</b> và làm địch vỡ thế.<br>${K('Tab')} khóa mục tiêu.`, 14);
     if (e.id === 'bamboo:2' || e.id === 'temple:0') this.hint('moves', `Kết hợp hướng để ra biến chiêu: ${K('S')} ${K('Q')} lộn ngược phóng kiếm khí, ${K('W')} ${K('Q')} đâm phá thế, ${K('A')} ${K('Q')} xoay kiếm.<br>Nhấn ${K('Space')} giữa lúc chém để bay lên, rồi ${K('Chuột trái')} cắm kiếm xuống. Xem đủ ở bảng Tạm Dừng.`, 16);
-    if (e.id === 'bamboo:1') this.hint('element', `Mỗi kẻ địch mang một hệ, ghi cạnh thanh máu. Phím ${K('1')} đến ${K('5')} đổi kiếm ý để khắc hệ, sát thương tăng một nửa.<br>Kim khắc Mộc, Mộc khắc Thổ, Thổ khắc Thủy, Thủy khắc Hỏa, Hỏa khắc Kim.`, 16);
+    if (e.id === 'bamboo:1') this.hint('element', `Mỗi kẻ địch mang một hệ, ghi cạnh thanh máu. ${TOUCH ? 'Chạm tên hệ ở góc trái để đổi kiếm ý' : `Phím ${K('1')} đến ${K('5')} đổi kiếm ý`} để khắc hệ, sát thương tăng một nửa.<br>Kim khắc Mộc, Mộc khắc Thổ, Thổ khắc Thủy, Thủy khắc Hỏa, Hỏa khắc Kim.`, 16);
   }
   private onCleared(e: Encounter): void {
     if (!this.progress.cleared.includes(e.id)) this.progress.cleared.push(e.id);
     this.updatePortal();
     this.save();
     if (e.id === 'huashan:1') return;
+    if (this.player.hp < this.player.maxHp * 0.8 || this.player.mp < this.player.maxMp * 0.5) this.hint('zen', `Hết trận rồi, nhấn ${K('T')} để ngồi thiền: thân bay lơ lửng, hồi máu và nội lực. Di chuyển là dừng.`, 12);
     const open = this.world.area.portal?.active;
     this.ui.notice(open ? 'Cổng dịch chuyển đã thức tỉnh' : 'Sát khí đã tan', 'gold');
     if (open) this.audio.play('portal', 0.7);
@@ -393,6 +552,7 @@ export class Game implements GameContext {
     this.state = 'ending';
     this.timer = 6;
     this.input.active = false;
+    this.ui.releaseTouch();
     this.input.clear();
     this.player.invuln = 99;
     this.world.setBloodMoon(false);
@@ -413,7 +573,7 @@ export class Game implements GameContext {
   }
   private updateLock(): void {
     if (this.input.consume('lock')) {
-      if (this.lockTarget) this.lockTarget = null;
+      if (this.lockTarget) { this.lockTarget = null; this.freeLook = true; }
       else {
         this.lockTarget = this.lockCandidates()[0] ?? null;
         if (!this.lockTarget) this.cam.yaw = this.player.yaw;
@@ -424,10 +584,12 @@ export class Game implements GameContext {
       const c = this.lockCandidates().filter((e) => e !== this.lockTarget);
       if (c.length) this.lockTarget = c.sort((a, b) => wrapAngle(this.player.yawTo(a.pos) - this.cam.yaw) - wrapAngle(this.player.yawTo(b.pos) - this.cam.yaw))[0];
     }
+    // Màn cảm ứng khó vừa đánh vừa xoay camera nên tự khóa địch, trừ khi người chơi đã chủ động bỏ khóa trong trận này
+    if (TOUCH) { if (!this.inCombat) this.freeLook = false; else if (!this.lockTarget && !this.freeLook) this.retarget(); }
     const t = this.lockTarget;
     if (t && (!t.alive || t.distTo(this.player.pos) > 30)) this.retarget();
   }
-  get inCombat(): boolean { return this.encounters.engaged && this.enemies.some((e) => e.alive && e.alerted && e.distTo(this.player.pos) < 32); }
+  get inCombat(): boolean { if (this.duel) return this.enemies.some((e) => e.alive && e.distTo(this.player.pos) < 32); return this.encounters.engaged && this.enemies.some((e) => e.alive && e.alerted && e.distTo(this.player.pos) < 32); }
 
   spawnEnemy(kind: EnemyKind, x: number, z: number): Enemy {
     const e = createEnemy(this, kind);
@@ -446,16 +608,18 @@ export class Game implements GameContext {
     if (this.state === 'title' || this.state === 'loading' || this.state === 'victory') return;
     this.player.savePrev();
     for (const e of this.enemies) e.savePrev();
+    this.duel?.update(dt);
     this.updateLock();
     this.player.update(dt);
-    for (const e of [...this.enemies]) e.update(dt);
+    for (const e of [...this.enemies]) e.update(dt * this.skills.arts.slowOf(e));
     this.separate();
     this.player.poseRig(dt);
-    for (const e of this.enemies) e.poseRig(dt);
+    for (const e of this.enemies) e.poseRig(dt * this.skills.arts.slowOf(e));
     this.combat.update();
     this.projectiles.update(dt);
     this.skills.update(dt);
     this.swordDrops.update(dt);
+    this.spells.tick(dt);
     this.stones.update(dt);
     if (this.state !== 'dead') this.encounters.update();
     this.input.tick(dt);
@@ -473,18 +637,19 @@ export class Game implements GameContext {
       if (d >= min || Math.abs(a.pos.y - b.pos.y) > 1.5) continue;
       const k = (min - d) * 0.5, nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
       const heavy = b.team === 'enemy' && (b as Enemy).def.boss;
+      if (b.remote) { if (a === this.player) a.moveBy(-nx * k * 2, -nz * k * 2); continue; }
       a.moveBy(-nx * k * (heavy ? 1.7 : 1), -nz * k * (heavy ? 1.7 : 1));
       if (!heavy) b.moveBy(nx * k, nz * k);
     }
   }
   private interact(): void {
     const { portal, shrine, portalTo } = this.world.area, p = this.player;
-    if (!p.alive) return;
+    if (!p.alive || this.duel) return;
     if (portal?.active && portalTo && p.distTo(new THREE.Vector3(portal.x, 0, portal.z)) < 2.8) {
       this.ui.prompt(`${K('F')} Bước sang ${AREA_NAMES[portalTo]}`);
       if (this.input.consume('interact')) { this.audio.play('portal'); this.ui.prompt(null); void this.enterArea(portalTo); }
     } else if (shrine && !this.inCombat && p.distTo(new THREE.Vector3(shrine.x, 0, shrine.z)) < 2.5) {
-      this.ui.prompt(`${K('F')} Đả tọa: hồi phục, lưu và tu luyện`);
+      this.ui.prompt(`${K('F')} ${TOUCH ? 'Đả tọa tu luyện' : 'Đả tọa: hồi phục, lưu và tu luyện'}`);
       if (this.input.consume('interact')) this.rest();
     } else this.ui.prompt(null);
   }
@@ -501,13 +666,13 @@ export class Game implements GameContext {
       this.world.update(dt, ORIGIN, cam.position);
       this.engine.focusShadow(0, 0, 0);
     } else if (this.state === 'avatar') {
-      if (this.pendingAvatar) { this.player.setAvatar(this.pendingAvatar.a, this.pendingAvatar.faceOnly); this.pendingAvatar = null; }
+      this.flushAvatar();
       const v = this.avatarView, p = this.player;
-      v.k = damp(v.k, v.close ? 1 : 0, 6, dt);
+      v.k = damp(v.k, v.close ? 1 : 0, 6, dt); v.side = damp(v.side, v.hero ? 0 : 1, 6, dt);
       p.yaw = p.prevYaw = AVATAR_SPOT.yaw + v.yaw;
       p.interpolate(1, dt);
       // Máy quay chân dung: cận mặt khi nặn mặt, lùi toàn thân khi chọn y phục. Nhân vật nằm nửa phải, bảng chỉnh ở nửa trái
-      const wide = Math.min(1, cam.aspect / 1.6), d = (4.1 - 2.95 * v.k) / wide, y = 0.98 + 0.63 * v.k, side = (0.24 * d * wide), s = Math.sin(AVATAR_SPOT.yaw), c = Math.cos(AVATAR_SPOT.yaw);
+      const tall = cam.aspect < 1, wide = tall ? Math.max(cam.aspect, 0.42 + 0.1 * (1 - v.k)) : Math.min(1, cam.aspect / 1.6), d = (4.1 - 2.95 * v.k + (1 - v.side) * 0.75) / wide, y = 0.98 + 0.63 * v.k - (tall ? d * 0.125 : 0) - (1 - v.side) * 0.1, side = tall ? 0 : 0.24 * d * wide * v.side, s = Math.sin(AVATAR_SPOT.yaw), c = Math.cos(AVATAR_SPOT.yaw);
       cam.position.set(p.pos.x + s * d - c * side, p.pos.y + y + 0.04, p.pos.z + c * d + s * side);
       cam.lookAt(p.pos.x - c * side, p.pos.y + y, p.pos.z + s * side);
       if (cam.fov !== 30) { cam.fov = 30; cam.updateProjectionMatrix(); }
@@ -518,23 +683,26 @@ export class Game implements GameContext {
       for (const e of this.enemies) e.interpolate(alpha, wdt);
       this.projectiles.interpolate(alpha);
       this.stones.render(this.engine.simTime);
-      if (this.state === 'playing') { const l = this.input.takeLook(); this.cam.look(l.x, l.y); this.progress.playTime += dt; this.input.tickAutosave(dt); }
+      if (this.state === 'playing') { const l = this.input.takeLook(); this.cam.look(l.x, l.y); if (TOUCH && !this.lockTarget) this.cam.yaw -= this.input.direction().r * dt * 0.9; this.progress.playTime += dt; this.input.tickAutosave(dt); }
       const t = this.lockTarget;
       if (t) { this.camLock.pos.copy(t.renderPos); this.camLock.height = t.height; }
       this.cam.distance = damp(this.cam.distance, this.state === 'ending' ? 3.6 : this.encounters.boss ? 5.9 : 5, 2, wdt);
       if (this.state === 'ending' || this.state === 'victory') this.cam.yaw += dt * 0.16;
-      if (!paused) this.cam.update(dt, this.player.renderPos, t ? this.camLock : null, this.collision);
+      if (!paused) this.cam.update(dt, this.player.focus, t ? this.camLock : null, this.collision);
       const p = this.player.renderPos;
       this.world.update(wdt, p, cam.position);
       this.engine.focusShadow(p.x, p.y, p.z);
       this.vfx.update(wdt);
+      this.spells.update(wdt, cam);
       this.ui.update(wdt, this.player, this.skills, this.enemies, t, this.encounters.boss, cam);
+      if (this.duel) { this.duel.flush(dt); if ((this.rankT -= dt) <= 0) { this.rankT = 0.4; this.ui.ranks(this.duel.ranks()); } }
       this.updateMusic();
       if (this.timer > 0 && (this.timer -= dt) <= 0) this.onTimer();
     }
     this.world.sky.mesh.position.copy(cam.position);
   }
   private updateMusic(): void {
+    if (this.duel) return;
     if (this.state !== 'playing' && this.state !== 'cultivate') return;
     const b = this.encounters.boss;
     if (b) { if (this.audio.currentMode !== 'boss2') this.audio.setMode('boss'); }
@@ -553,7 +721,9 @@ export class Game implements GameContext {
     }
   }
 }
+/** Phòng riêng thì nhắc mã để rủ bạn, phòng chung thì chỉ nhắc luật. */
+const link = (asked: string, room: string): string => (asked ? `Mã phòng: ${room.toUpperCase()}` : 'Tỷ thí tự do, ngã xuống sẽ hồi sinh');
 const ORIGIN = new THREE.Vector3();
 const NEAR_FADE = 2.6;
 /** Chỗ đứng khi tạo dung mạo, ngay trong cảnh màn hình chính. */
-const AVATAR_SPOT = { x: -0.35, z: -0.75, yaw: -2.9 };
+const AVATAR_SPOT = { x: 0, z: 0, yaw: 0 };

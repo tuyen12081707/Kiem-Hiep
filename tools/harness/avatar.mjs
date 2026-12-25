@@ -9,6 +9,8 @@ const main = async () => {
   await page.click('text=Bắt Đầu Hành Tẩu');
   await state(page, 'avatar');
   await page.waitForTimeout(700);
+  await page.screenshot({ path: `${OUT}/avatar_chon.png` });
+  await page.click('text=Sửa dung mạo'); await page.waitForTimeout(700);
   await page.screenshot({ path: `${OUT}/avatar_nam.png` });
   await page.click('.chips >> text=Nữ');
   const slide = (key, v) => page.locator(`[data-key=${key}]`).evaluate((i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); }, String(v));
@@ -53,12 +55,17 @@ const old = async (label, save) => {
       if (b.startsWith('Bắt')) await page.click('text=Nhấn lần nữa'); // đã có bản lưu nên nút hỏi xác nhận
       await state(page, 'avatar');
       const k = await page.evaluate(() => { window.dispatchEvent(new Event('beforeunload')); return JSON.parse(localStorage.getItem('than-kiem-luc.save')); });
-      r.check(k.stones === 50 && k.skills.length === 4, `rời trang ở màn "${b}" không mất bản lưu`);
+      r.check(k.stones === 50 && k.skills.length === SAVE.skills.length, `rời trang ở màn "${b}" không mất bản lưu`);
       if (b.startsWith('Bắt')) { await page.click('text=Quay lại'); await state(page, 'title'); }
     }
     await page.click('.chips >> text=Nữ'); await page.click('text=Lưu dung mạo'); await state(page, 'title');
     const d = await page.evaluate(() => JSON.parse(localStorage.getItem('than-kiem-luc.save')));
-    r.check(d.avatar.sex === 'f' && d.stones === 50 && d.realm === 1 && d.skills.length === 4, 'đổi dung mạo giữ nguyên tiến trình');
+    r.check(d.avatar.sex === 'f' && d.stones === 50 && d.realm === 1 && d.skills.length === SAVE.skills.length, 'đổi dung mạo giữ nguyên tiến trình');
+    await page.click('text=Đổi Dung Mạo'); await state(page, 'avatar');
+    await page.click('text=Hắc Mi thiếu hiệp'); await page.waitForTimeout(500); await page.screenshot({ path: `${OUT}/avatar_mau0.png` });
+    await page.click('text=Lưu dung mạo'); await state(page, 'title');
+    const m = await saved(page);
+    r.check(m.sex === 'm' && m.hair === 'swept' && m.beard === 1, 'chọn mẫu có sẵn rồi lưu', JSON.stringify({ hair: m.hair, beard: m.beard }));
   }
   await browser.close();
   return logs;

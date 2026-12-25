@@ -8,10 +8,12 @@ import type { InputManager } from '../engine/InputManager';
 import type { CollisionWorld } from '../world/Collision';
 import type { WorldBuilder } from '../world/WorldBuilder';
 import type { VfxSystem } from '../fx/VfxSystem';
+import type { SpellFx } from '../fx/SpellFx';
 import type { SwordDrops } from '../fx/SwordDrops';
 import type { CombatSystem } from '../combat/CombatSystem';
 import type { Projectiles } from '../combat/Projectiles';
 import type { SkillSystem } from '../combat/SkillSystem';
+import type { Duel } from './Duel';
 import type { Actor } from '../entities/Actor';
 import type { Player } from '../entities/Player';
 import type { Enemy } from '../entities/EnemyFactory';
@@ -40,6 +42,11 @@ export interface GameContext {
   readonly collision: CollisionWorld;
   readonly vfx: VfxSystem;
   readonly swordDrops: SwordDrops;
+  readonly spells: SpellFx;
+  /** Số lần đã phá đảo, địch mạnh dần theo. */
+  readonly cycle: number;
+  /** Trận tỷ thí qua mạng, null khi chơi đơn. */
+  readonly duel: Duel | null;
   readonly combat: CombatSystem;
   readonly skills: SkillSystem;
   readonly projectiles: Projectiles;

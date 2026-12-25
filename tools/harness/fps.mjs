@@ -1,9 +1,9 @@
 /** Nhịp khung hình và độ trễ phím khi đánh thật (không tua), chất lượng cao, 1080p. Chạy một mình vì các bài khác sẽ giành GPU. */
-import { open, report, SAVE, state } from './browser.mjs';
+import { IMMORTAL, open, report, state } from './browser.mjs';
 
 // Mặc định màn 1080p; `node fps.mjs retina` đo màn MacBook mật độ điểm ảnh gấp đôi
 const retina = process.argv[2] === 'retina', r = report(retina ? 'mượt retina' : 'mượt 1080p');
-const { browser, page, logs } = await open({ save: SAVE, ...(retina ? { width: 1710, height: 1112, dpr: 2 } : { width: 1920, height: 1080 }) });
+const { browser, page, logs } = await open({ save: IMMORTAL, ...(retina ? { width: 1710, height: 1112, dpr: 2 } : { width: 1920, height: 1080 }) });
 await state(page, 'title');
 await page.click('text=Tiếp Tục');
 await state(page, 'playing');
@@ -25,6 +25,9 @@ const m = await page.evaluate(async () => {
     if (n % 140 === 60) { key('keydown', 'KeyS'); tap('KeyQ'); }
     if (n % 140 === 64) key('keyup', 'KeyS');
     if (n % 280 === 100) tap('KeyR');
+    // Lần lượt mọi thần thông để bắt chỗ giật do dựng hiệu ứng lần đầu
+    if (n % 95 === 80) tap(['KeyX', 'KeyZ', 'KeyB', 'KeyN', 'KeyY', 'KeyU'][Math.floor(n / 95) % 6]);
+    if (n === 700) { key('keydown', 'KeyS'); tap('KeyR'); key('keyup', 'KeyS'); }
     if (n % 40 === 15 && p.grounded && p.hurtT <= 0 && p.brokenT <= 0 && p.state !== 'cast' && p.attack?.phase !== 'active') {
       const t = performance.now(); tap('Space');
       for (let i = 0; i < 12 && !(p.vy > 1); i++) { const q = await raf(); seen(q); dt.push(q - last); last = q; n++; }

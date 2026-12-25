@@ -23,6 +23,13 @@ const run = (file, ...args) => new Promise((done) => {
 const want = (n) => only.length === 0 || only.includes(n);
 const stages = [
   [['characters', 'characters.mjs'], ['combat', 'combat.mjs'], ['avatar', 'avatar.mjs']],
+  [['face', 'face.mjs']],
+  [['arts', 'arts.mjs', 'chieu'], ['arts', 'arts.mjs', 'bidong']],
+  [['mobile', 'mobile.mjs', 'choi'], ['mobile', 'mobile.mjs', 'safari']],
+  [['mobile', 'mobile.mjs', 'bocuc']],
+  [['daotu', 'daotu.mjs']],
+  // Cần npm run pk đang chạy nên chỉ chạy khi gọi đích danh
+  ...(only.includes('pk') ? [[['pk', 'pk.mjs', 'danh'], ['pk', 'pk.mjs', 'mang']]] : []),
   [['play', 'play.mjs', '0.1'], ['play', 'play.mjs', '0.35']],
   [['fps', 'fps.mjs']],
   [['fps', 'fps.mjs', 'retina']],

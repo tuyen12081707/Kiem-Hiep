@@ -1,11 +1,11 @@
 /** Dữ liệu avatar của người chơi: thuần dữ liệu, không phụ thuộc Three.js để bản lưu và test dùng được. */
-export const FACE_KEYS = ['faceWidth', 'jaw', 'chin', 'chinSharp', 'cheek', 'eyeSize', 'eyeSpace', 'eyeHeight', 'eyeTilt', 'noseWidth', 'noseHeight', 'noseLength', 'mouthWidth', 'lips', 'brow', 'ear'] as const;
+export const FACE_KEYS = ['faceWidth', 'jaw', 'chin', 'chinSharp', 'cheek', 'eyeSize', 'eyeSpace', 'eyeHeight', 'eyeTilt', 'noseWidth', 'noseHeight', 'noseLength', 'mouthWidth', 'lips', 'brow', 'ear', 'full'] as const;
 export type FaceKey = (typeof FACE_KEYS)[number];
-export const HAIR_STYLES = ['topknot', 'ponytail', 'halfup', 'long', 'wild'] as const;
+export const HAIR_STYLES = ['topknot', 'swept', 'ponytail', 'halfup', 'long', 'wild'] as const;
 export type HairStyle = (typeof HAIR_STYLES)[number];
 
 export const PALETTES = {
-  skin: [0xf3d2b9, 0xe8bb95, 0xd6a27a, 0xc08a62, 0x99663f, 0x6b4429],
+  skin: [0xf2caa8, 0xe8bb95, 0xd6a27a, 0xc08a62, 0x99663f, 0x6b4429],
   hair: [0x100d0e, 0x2a1a14, 0x4d2d1b, 0x6d6a6c, 0xd9d6d2, 0x5c1418, 0x1c2a4a],
   eye: [0x3a2416, 0x6b4a22, 0x2c5a4c, 0x2f5f8f, 0x6a4a8a, 0x8f1f1c, 0xb8862c],
   lip: [0xb5665a, 0xc4504a, 0xa62b30, 0xd98a80, 0x7a2f3a],
@@ -18,13 +18,16 @@ export const OUTFITS: Outfit[] = [
   { name: 'Hồng Mai', robe: 0xb23b46, robe2: 0x4a1622, trim: 0xe0b45a, inner: 0xf8e6de, cape: 0x7c1f2e, ribbon: 0xf0c66a },
   { name: 'Lam Nguyệt', robe: 0x5a86b8, robe2: 0x1f3358, trim: 0xd9e2ee, inner: 0xf2f5fa, cape: 0x28477c, ribbon: 0xbcd6f2 },
   { name: 'Tử Yên', robe: 0x7c66a6, robe2: 0x2f2348, trim: 0xe2c8f0, inner: 0xf4eefa, cape: 0x4a3578, ribbon: 0xd2b2ee },
+  { name: 'Thanh Hoa', robe: 0xe6ecf4, robe2: 0x274f96, trim: 0x7ea6dd, inner: 0xf8fafc, cape: 0x1f4688, ribbon: 0xb8dcff },
 ];
 export const BROWS = ['Lá liễu', 'Kiếm mày', 'Ngang', 'Rậm'] as const;
 export const MARKS = ['Không', 'Hoa điền', 'Ấn lửa', 'Sẹo mắt', 'Kẻ mắt đỏ', 'Vân ma'] as const;
-export const BEARDS = ['Không', 'Lún phún', 'Ria mép', 'Ria và chòm'] as const;
-export const HAIR_NAMES: Record<HairStyle, string> = { topknot: 'Búi kiếm khách', ponytail: 'Đuôi ngựa', halfup: 'Nửa búi', long: 'Xõa dài', wild: 'Phong trần' };
+/** Tên các bộ trong regalia.ts, để ở đây cho bản lưu và test dùng được mà không cần Three.js. */
+export const REGALIA_NAMES = ['Không', 'Vân Kiếm', 'Huyền Giáp', 'Tinh Bào', 'Linh Vũ'] as const;
+export const BEARDS = ['Không', 'Lún phún', 'Ria mép', 'Ria và chòm', 'Ria thưa'] as const;
+export const HAIR_NAMES: Record<HairStyle, string> = { topknot: 'Búi kiếm khách', swept: 'Vuốt ngược', ponytail: 'Đuôi ngựa', halfup: 'Nửa búi', long: 'Xõa dài', wild: 'Phong trần' };
 export const FACE_LABELS: { group: string; keys: [FaceKey, string][] }[] = [
-  { group: 'Khuôn mặt', keys: [['faceWidth', 'Bề ngang mặt'], ['jaw', 'Quai hàm'], ['cheek', 'Gò má'], ['chin', 'Độ dài cằm'], ['chinSharp', 'Cằm nhọn'], ['ear', 'Tai']] },
+  { group: 'Khuôn mặt', keys: [['faceWidth', 'Bề ngang mặt'], ['jaw', 'Quai hàm'], ['cheek', 'Gò má'], ['full', 'Má đầy'], ['chin', 'Độ dài cằm'], ['chinSharp', 'Cằm nhọn'], ['ear', 'Tai']] },
   { group: 'Mắt', keys: [['eyeSize', 'Cỡ mắt'], ['eyeSpace', 'Khoảng cách'], ['eyeHeight', 'Cao thấp'], ['eyeTilt', 'Xếch mắt'], ['brow', 'Gờ mày']] },
   { group: 'Mũi và miệng', keys: [['noseWidth', 'Cánh mũi'], ['noseHeight', 'Sống mũi'], ['noseLength', 'Độ dài mũi'], ['mouthWidth', 'Bề ngang miệng'], ['lips', 'Độ dày môi']] },
 ];
@@ -32,15 +35,24 @@ export interface Avatar {
   sex: 'm' | 'f';
   hair: HairStyle;
   hat: boolean;
+  glasses: boolean;
   cape: boolean;
+  /** Bộ pháp y trong regalia.ts, 0 là không mặc. */
+  regalia: number;
   skin: number; hairColor: number; eyeColor: number; lip: number; outfit: number;
   brow: number; mark: number; beard: number;
   face: Record<FaceKey, number>;
 }
 const flatFace = (): Record<FaceKey, number> => Object.fromEntries(FACE_KEYS.map((k) => [k, 0])) as Record<FaceKey, number>;
 export const defaultAvatar = (sex: 'm' | 'f' = 'm'): Avatar => ({
-  sex, hair: sex === 'm' ? 'topknot' : 'halfup', hat: sex === 'm', cape: true, skin: sex === 'm' ? 1 : 0, hairColor: 0, eyeColor: sex === 'm' ? 0 : 1, lip: sex === 'm' ? 0 : 1, outfit: 0, brow: sex === 'm' ? 1 : 0, mark: 0, beard: 0, face: flatFace(),
+  sex, hair: sex === 'm' ? 'topknot' : 'halfup', hat: sex === 'm', glasses: false, cape: true, regalia: 0, skin: sex === 'm' ? 1 : 0, hairColor: 0, eyeColor: sex === 'm' ? 0 : 1, lip: sex === 'm' ? 0 : 1, outfit: 0, brow: sex === 'm' ? 1 : 0, mark: 0, beard: 0, face: flatFace(),
 });
+/** Nhân vật dựng sẵn. Chỉ là bộ thông số nặn mặt, không chứa ảnh. */
+export interface Preset { name: string; avatar: Avatar }
+export const PRESETS: Preset[] = [
+  { name: 'Hắc Mi thiếu hiệp', avatar: { ...defaultAvatar('m'), hair: 'swept', hat: false, skin: 2, lip: 0, brow: 3, beard: 1, outfit: 1,
+    face: { ...flatFace(), faceWidth: 0.2, jaw: -0.2, full: 0.2, chin: 0.2, chinSharp: 0.15, cheek: -0.1, eyeSize: -0.3, eyeSpace: 0.15, eyeTilt: 0, noseWidth: 0.25, noseHeight: 0, noseLength: 0, mouthWidth: 0.1, lips: 0.25, brow: 0.2 } } },
+];
 const pick = (r: () => number, n: number): number => Math.min(n - 1, Math.floor(r() * n));
 export function randomAvatar(sex: 'm' | 'f', r: () => number = Math.random): Avatar {
   const a = defaultAvatar(sex);
@@ -58,10 +70,12 @@ export function parseAvatar(d: unknown): Avatar {
   const idx = (v: unknown, n: number, def: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < n ? v : def);
   if (HAIR_STYLES.includes(o.hair as HairStyle)) a.hair = o.hair as HairStyle;
   if (typeof o.hat === 'boolean') a.hat = o.hat;
+  if (typeof o.glasses === 'boolean') a.glasses = o.glasses;
   if (typeof o.cape === 'boolean') a.cape = o.cape;
   a.skin = idx(o.skin, PALETTES.skin.length, a.skin); a.hairColor = idx(o.hairColor, PALETTES.hair.length, a.hairColor);
   a.eyeColor = idx(o.eyeColor, PALETTES.eye.length, a.eyeColor); a.lip = idx(o.lip, PALETTES.lip.length, a.lip);
   a.outfit = idx(o.outfit, OUTFITS.length, a.outfit); a.brow = idx(o.brow, BROWS.length, a.brow); a.mark = idx(o.mark, MARKS.length, a.mark); a.beard = a.sex === 'm' ? idx(o.beard, BEARDS.length, 0) : 0;
+  a.regalia = idx(o.regalia, REGALIA_NAMES.length, 0);
   const f = (o.face && typeof o.face === 'object' ? o.face : {}) as Record<string, unknown>;
   for (const k of FACE_KEYS) { const v = f[k]; if (typeof v === 'number' && Number.isFinite(v)) a.face[k] = Math.max(-1, Math.min(1, v)); }
   return a;

@@ -7,6 +7,7 @@ import type { FaceKey } from './Avatar';
 import { characterModel, JOINT_PARENT, type CharacterModel, type ModelId, type Piece, type Region } from './CharacterModels';
 import { Cloth } from './Cloth';
 import { faceTexture, paintFace, type FaceLook } from './facePaint';
+import { brocade, REGALIA, regaliaPieces } from './regalia';
 import { CLIPS, GUARD, JOINTS, POSE_SIZE, STAND, type ClipKey, type JointName, type PoseKey } from './clips';
 
 export type WeaponKind = 'sword' | 'saber' | 'bow' | 'daggers' | 'gauntlets' | 'demonSword';
@@ -28,6 +29,8 @@ export interface RigStyle {
   glowPower: number;
   rim: number;
   eyeGlow: number | null;
+  /** Bộ pháp y dựng bằng code, 0 là không mặc. */
+  regalia?: number;
 }
 export interface Locomotion {
   speed: number;
@@ -122,6 +125,9 @@ function bladeGeometry(len: number, width: number, thick: number, curve: number)
 const DEFAULT_PALETTE: Record<Region, number> = {
   skin: 0xffffff, eye: 0x3a2416, hair: 0x100d0e, robe: 0x2f5f58, robe2: 0x16312e, inner: 0xe9e2d0, trim: 0xc9a558, leather: 0x35251a, sole: 0x1a1410, straw: 0xc2a262, straw2: 0x7d6437, metal: 0xb9a27a, gem: 0x2fd49a, horn: 0x1d0a0c,
 };
+/** Góc của từng cột tà áo: hai mép xẻ có thêm cột sát nhau để giữ viền thẳng. */
+const skirtAngle = (k: number, cols: number): number => 0.32 + (k === 0 ? 0 : k === cols ? 1 : k === 1 ? 0.012 : k === cols - 1 ? 0.988 : 0.016 + ((k - 2) / (cols - 4)) * 0.968) * (TAU - 0.04);
+const HIPS = new THREE.Vector3(), NECK = new THREE.Vector3();
 type MatKind = 'cloth' | 'skin' | 'hair' | 'metal' | 'eye' | 'gem';
 const KIND: Record<Region, MatKind> = { skin: 'skin', eye: 'eye', hair: 'hair', robe: 'cloth', robe2: 'cloth', inner: 'cloth', trim: 'cloth', leather: 'cloth', sole: 'cloth', straw: 'cloth', straw2: 'cloth', metal: 'metal', gem: 'gem', horn: 'cloth' };
 
@@ -147,7 +153,7 @@ function assemble(pieces: Piece[], s: RigStyle): THREE.BufferGeometry {
     // Da và mắt lấy màu từ texture/uniform nên ở đây chỉ giữ AO
     if (p.region === 'skin' || p.region === 'eye') c.setRGB(1, 1, 1); else c.set(s.palette[p.region] ?? DEFAULT_PALETTE[p.region]);
     const soft = p.region === 'skin' ? 0.55 : p.region === 'eye' ? 0 : 1;
-    for (let i = 0; i < p.count; i++) { const a = 1 - (1 - p.ao[i] ** 1.5) * soft, o = (v + i) * 3; col[o] = c.r * a; col[o + 1] = c.g * a; col[o + 2] = c.b * a; }
+    for (let i = 0; i < p.count; i++) { const a = p.region === 'skin' && p.ao[i] < 0.02 ? 0.08 : 1 - (1 - p.ao[i] ** 1.5) * soft, o = (v + i) * 3; col[o] = c.r * a; col[o + 1] = c.g * a; col[o + 2] = c.b * a; }
     for (let i = 0; i < p.index.length; i++) idx[k + i] = p.index[i] + v;
     v += p.count; k += p.index.length;
   }
@@ -164,9 +170,9 @@ interface Shared { geo: Map<MatKind, THREE.BufferGeometry>; face: THREE.Texture 
 const SHARED = new Map<RigStyle, Shared>();
 function build(s: RigStyle, model: CharacterModel): Shared {
   const by = new Map<MatKind, Piece[]>();
-  for (const p of model.pieces) if (p.part === 'base' || s.parts.includes(p.part)) { const k = KIND[p.region]; const l = by.get(k); if (l) l.push(p); else by.set(k, [p]); }
+  for (const p of [...model.pieces, ...(s.regalia ? regaliaPieces(s.regalia, s.model, model, s.parts.includes('gear:hat')) : [])]) if (p.part === 'base' || s.parts.includes(p.part)) { const k = KIND[p.region]; const l = by.get(k); if (l) l.push(p); else by.set(k, [p]); }
   const look: FaceLook = { skin: 0xeec8a8, hair: s.palette.hair ?? DEFAULT_PALETTE.hair, lip: 0xb5665a, brow: 1, mark: 0, beard: 0, lash: s.model === 'hero_f' || s.model === 'assassin' ? 1 : 0.35, ...s.look };
-  return { geo: new Map([...by].map(([k, l]) => [k, assemble(l, s)])), face: faceTexture(paintFace(model.face, look)) };
+  return { geo: new Map([...by].map(([k, l]) => [k, assemble(l, s)])), face: faceTexture(paintFace(model.face, look, s.model.startsWith('hero') ? 2048 : 1024)) };
 }
 
 /** Nhân vật dựng từ Blender: lưới có xương theo bộ khớp của clips.ts, tà áo theo chân, áo choàng vải, vũ khí phát sáng. */
@@ -203,6 +209,8 @@ export class CharacterRig {
   private hipYaw = 0;
   private guardW = 0;
   private airW = 0;
+  /** 0..1: đang ngồi thiền lơ lửng, tà áo phủ qua gối rồi buông thẳng. */
+  private zenW = 0;
   private step = 0;
   private readonly skirt: { mesh: THREE.Mesh; cols: number; rows: number; lag: THREE.Vector2 } | null = null;
   private readonly baseGlow: number;
@@ -210,6 +218,8 @@ export class CharacterRig {
 
   constructor(readonly style: RigStyle) {
     const s = style, dis = { dissolve: this.dissolve, flash: this.flash, nearFade: true };
+    const rich = s.regalia ? REGALIA[s.regalia] : null, dye = { robe: s.palette.robe ?? 0, robe2: s.palette.robe2 ?? 0, trim: s.palette.trim ?? 0, inner: s.palette.inner ?? 0 };
+    const sewn = (cape: boolean): THREE.CanvasTexture => { const t = brocade(cape && s.cape !== null ? { ...dye, robe2: s.cape } : dye, rich?.motif ?? 'cloud', cape); this.owned.add(t); return t; };
     const cloth = pbr({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }, { surface: 'cloth', rim: s.rim, rimPower: 3.2, ...dis });
     const metal = pbr({ vertexColors: true, roughness: 0.32, metalness: 0.85, side: THREE.DoubleSide }, { surface: 'metal', rim: s.rim, ...dis });
     const depth = depthFor(dis);
@@ -246,8 +256,8 @@ export class CharacterRig {
       if (s.model.startsWith('hero')) { for (const g of shared.geo.values()) this.owned.add(g); this.owned.add(shared.face); } else SHARED.set(s, shared);
     }
     const mats: Record<MatKind, THREE.Material> = {
-      cloth, metal, skin: pbr({ vertexColors: true, map: shared.face, roughness: 0.52 }, { surface: 'skin', rim: s.rim, rimPower: 3.6, ...dis }),
-      hair: pbr({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide }, { surface: 'hair', rim: 0x0b0d10, rimPower: 3, ...dis }),
+      cloth, metal, skin: pbr({ vertexColors: true, map: shared.face, roughness: 0.6 }, { surface: 'skin', rim: s.rim, rimPower: 3.6, ...dis }),
+      hair: pbr({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide, alphaToCoverage: true }, { surface: 'hair', rim: 0x0b0d10, rimPower: 3, ...dis }),
       eye: s.eyeGlow === null ? pbr({ color: s.palette.eye ?? DEFAULT_PALETTE.eye, roughness: 0.12 }, { surface: 'eye', ...dis }) : pbr({ color: 0x000000, emissive: s.eyeGlow, emissiveIntensity: 3.2 }, dis),
       gem: pbr({ vertexColors: true, roughness: 0.12, metalness: 0.1, emissive: s.palette.gem ?? DEFAULT_PALETTE.gem, emissiveIntensity: 0.35 }, dis),
     };
@@ -267,17 +277,19 @@ export class CharacterRig {
       const cols = 34, rows = 10, n = (cols + 1) * rows;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
-      const col = new Float32Array(n * 3), idx: number[] = [], c0 = new THREE.Color(s.palette.robe ?? 0), c1 = new THREE.Color(s.cape ?? s.palette.robe2 ?? 0), ct = new THREE.Color(s.palette.trim ?? 0), c = new THREE.Color();
+      const uv = new Float32Array(n * 2), col = new Float32Array(n * 3), idx: number[] = [], c0 = new THREE.Color(s.palette.robe ?? 0), c1 = new THREE.Color(s.cape ?? s.palette.robe2 ?? 0), ct = new THREE.Color(s.palette.trim ?? 0), c = new THREE.Color();
       for (let r = 0; r < rows; r++) for (let k = 0; k <= cols; k++) {
         const i = r * (cols + 1) + k;
         c.copy(c0).lerp(c1, (r / rows) ** 2.2 * 0.75).multiplyScalar(1 - 0.3 * (0.5 - 0.5 * Math.sin((0.32 + (k / cols) * TAU) * 11)) * (0.35 + 0.65 * (r / rows)));
         if (r >= rows - 2 || k <= 1 || k >= cols - 1) c.copy(ct);
+        if (rich) { c.setScalar(1 - 0.34 * (0.5 - 0.5 * Math.sin((0.32 + (k / cols) * TAU) * 11)) * (0.35 + 0.65 * (r / rows))); uv[i * 2] = k / cols; uv[i * 2 + 1] = r / (rows - 1); }
         c.toArray(col, i * 3);
         if (r < rows - 1 && k < cols) idx.push(i, i + cols + 1, i + 1, i + 1, i + cols + 1, i + cols + 2);
       }
       g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       g.setIndex(idx);
-      const mesh = add(this.joints.hips, g, cloth);
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      const mesh = add(this.joints.hips, g, rich ? pbr({ vertexColors: true, map: sewn(false), roughness: 0.62, side: THREE.DoubleSide }, { surface: 'cloth', rim: s.rim, rimPower: 3.2, ...dis }) : cloth);
       mesh.frustumCulled = false;
       this.skirt = { mesh, cols, rows, lag: new THREE.Vector2() };
       this.updateSkirt(0, 0);
@@ -287,12 +299,16 @@ export class CharacterRig {
 
     const up = model.bind.shL.y - model.bind.chest.y, w = model.waist, back = -(w[2] + 0.02), hy = model.headY - model.bind.head.y;
     if (s.cape !== null) {
-      const m = pbr({ color: s.cape, roughness: 0.85, side: THREE.DoubleSide }, { surface: 'plain', rim: s.rim, rimPower: 2.6, ...dis });
-      this.cloths.push(new Cloth({ cols: 9, rows: 12, topWidth: 0.36 * s.capeWidth, bottomWidth: 0.86 * s.capeWidth, length: s.capeLength, stiffness: 0.55, gravity: 9 }, m, depth, this.joints.chest, new THREE.Vector3(0, up + 0.03, back - 0.012)));
+      const m = pbr({ ...(rich ? { map: sewn(true) } : { color: s.cape }), roughness: 0.85, side: THREE.DoubleSide }, { surface: 'plain', rim: s.rim, rimPower: 2.6, ...dis });
+      this.cloths.push(new Cloth({ cols: 9, rows: 12, topWidth: 0.36 * s.capeWidth, bottomWidth: 0.86 * s.capeWidth, length: s.capeLength, stiffness: 0.55, gravity: 9 }, m, depth, this.joints.chest, new THREE.Vector3(0, up + (rich ? 0.015 : 0.03), back - (rich ? 0.045 : 0.012))));
+    }
+    if (rich?.streamers) {
+      const m = pbr({ color: new THREE.Color(s.ribbon ?? s.palette.trim ?? 0xffffff).lerp(new THREE.Color(0xffffff), 0.45), roughness: 0.5, side: THREE.DoubleSide }, { rim: s.rim, ...dis });
+      for (const sx of [-1, 1]) this.cloths.push(new Cloth({ cols: 3, rows: 13, topWidth: 0.05, bottomWidth: 0.15, length: 1.12, stiffness: 0.9, gravity: 6.5 }, m, depth, this.joints.chest, new THREE.Vector3(sx * 0.2, up + 0.02, back + 0.03)));
     }
     if (s.ribbon !== null) {
       const m = pbr({ color: s.ribbon, roughness: 0.6, side: THREE.DoubleSide }, { rim: s.rim, ...dis });
-      this.cloths.push(new Cloth({ cols: 2, rows: 11, topWidth: 0.03, bottomWidth: 0.055, length: 0.62, stiffness: 1, gravity: 9.5 }, m, depth, this.joints.head, new THREE.Vector3(0.012, hy + 0.10, -0.12)));
+      this.cloths.push(new Cloth({ cols: 2, rows: 11, topWidth: 0.03, bottomWidth: 0.055, length: 0.62, stiffness: 1, gravity: 9.5 }, m, depth, this.joints.head, new THREE.Vector3(0, hy + 0.10, -0.12)));
     }
 
     this.root.scale.setScalar(s.scale);
@@ -391,6 +407,9 @@ export class CharacterRig {
       attr.needsUpdate = true;
     }
   }
+  /** Độ cao và độ nghiêng khi đạp kiếm bay. */
+  lift = 0;
+  bank = 0;
   setGlow(boost: number): void { this.glowBoost = boost; }
 
   update(dt: number, m: Locomotion): void {
@@ -399,10 +418,13 @@ export class CharacterRig {
     this.t += dt;
     if (this.clip && !this.hold && this.t >= this.w + this.a + this.r) this.stop();
     if (this.clip) this.sampleClip(this.clip); else this.locomotion(dt, m);
+    if (this.clip === 'levitate') this.target[BY] += Math.sin(this.time * 1.7) * 0.06;
+    if (this.clip === 'ride') { this.target[BY] += this.lift + Math.sin(this.time * 2.1) * 0.05; this.target[IDX.body + 2] += this.bank; }
     this.blendT += dt;
     const k = clamp01(this.blendT / this.blendDur), e = k * k * (3 - 2 * k);
     for (let i = 0; i < POSE_SIZE; i++) this.pose[i] = this.from[i] + (this.target[i] - this.from[i]) * e;
     this.applyPose();
+    this.zenW = damp(this.zenW, this.clip === 'levitate' ? 1 : 0, this.clip === 'levitate' ? 5 : 14, dt);
     if (this.skirt) {
       const back = this.clip === 'dash' ? -14 : 0;
       this.skirt.lag.x = damp(this.skirt.lag.x, clamp(-m.dirX * m.speed, -9, 9), 8, dt);
@@ -506,34 +528,54 @@ export class CharacterRig {
       return [-Math.sin(q) * thigh, -Math.sin(q) * thigh - Math.sin(q + k) * (shin - 0.04)];
     };
     const R = leg(IDX.thR, IDX.knR), L = leg(IDX.thL, IDX.knL);
-    const flare = 0.115 + clamp01(-vy / 8) * 0.22 + clamp01(speed / 9) * 0.06;
-    const drop = Math.max(0, -p[HY]), hipRoom = 0.012 + Math.max(0, waist[0] - 0.15) * 0.75;
+    const flare = 0.095 + clamp01(-vy / 8) * 0.22 + clamp01(speed / 9) * 0.09;
+    const drop = Math.max(0, -p[HY]), hipRoom = 0.008 + Math.max(0, waist[0] - 0.15) * 0.3, hero = s.model.startsWith('hero');
     for (let r = 0; r < rows; r++) {
       const v = r === rows - 1 ? 1 : r === rows - 2 ? 0.955 : (r / (rows - 3)) * 0.945, v2 = v * v;
       for (let k = 0; k <= cols; k++) {
         // Xẻ tà ở mặt trước-trái
-        const q = k === 0 ? 0 : k === cols ? 1 : k === 1 ? 0.012 : k === cols - 1 ? 0.988 : 0.016 + ((k - 2) / (cols - 4)) * 0.968, ang = 0.32 + q * (TAU - 0.04);
+        const ang = skirtAngle(k, cols);
         const sx = Math.sin(ang), cz = Math.cos(ang);
         const fold = Math.sin(ang * 11) * 0.02 * v + Math.sin(ang * 5 + this.time * (2 + speed)) * 0.014 * v * (1 + speed * 0.12);
-        const rad = 0.006 + (flare + drop * 0.35) * v + fold + hipRoom * Math.sin(Math.min(1, v * 1.5) * Math.PI) * sx * sx;
+        // Áo nhân vật chính: phủ vừa hông rồi rủ suôn, chỉ xòe ở gấu
+        const rad = hero ? 0.006 + 0.034 * smoothstep(0, 0.2, v) * (0.35 + 0.65 * sx * sx) + (flare - 0.03 + drop * 0.35) * v ** 1.7 + fold * v : 0.006 + (flare + drop * 0.35) * v + fold + hipRoom * Math.sin(Math.min(1, v * 1.5) * Math.PI) * sx * sx;
         const wr = smoothstep(0.35, -0.35, sx), wl = 1 - wr;
         const lz = v < 0.6 ? (R[0] * wr + L[0] * wl) * (v / 0.6) : (R[0] * wr + L[0] * wl) + ((R[1] - R[0]) * wr + (L[1] - L[0]) * wl) * ((v - 0.6) / 0.4) * 0.8;
         // Mặt trước bị đùi đẩy tới, mặt sau chỉ bị kéo nhẹ
-        const push = lz > 0 ? 0.62 + 0.5 * cz : 0.55 - 0.45 * cz;
+        const push = lz > 0 ? 0.74 + 0.5 * cz : 0.55 - 0.45 * cz;
+        // Chỗ đầu gối gập nhô ra xa hơn đường thẳng từ hông xuống
+        const knee = Math.max(0, lz) * 0.34 * Math.exp(-(((v - 0.6) / 0.2) ** 2)) * Math.max(0, cz + 0.25);
         const i = (r * (cols + 1) + k) * 3;
         a[i] = sx * (waist[0] + rad) + lag.x * 0.022 * v2;
         a[i + 1] = waist[3] - v * s.skirtLength + Math.abs(lz) * 0.18 * v + drop * v * 0.72 + Math.abs(lag.y) * 0.012 * v2;
-        a[i + 2] = -hz + cz * ((cz > 0 ? waist[1] : waist[2]) + rad * 0.9) + lz * push + lag.y * 0.03 * v2;
+        a[i + 2] = -hz + cz * ((cz > 0 ? waist[1] : waist[2]) + rad * 0.9) + lz * push + knee + lag.y * 0.03 * v2;
       }
     }
+    if (this.zenW > 0.01) this.sitSkirt(a, cols, rows, hz);
     pos.needsUpdate = true;
     sk.mesh.geometry.computeVertexNormals();
   }
+  /** Tà áo khi ngồi xếp bằng giữa không trung: trải theo đùi tới đầu gối rồi rủ xuống. */
+  private sitSkirt(a: Float32Array, cols: number, rows: number, hz: number): void {
+    const { waist } = this.model, w = this.zenW, len = this.style.skirtLength;
+    for (let r = 0; r < rows; r++) {
+      const v = r === rows - 1 ? 1 : r === rows - 2 ? 0.955 : (r / (rows - 3)) * 0.945, d = v * len;
+      for (let k = 0; k <= cols; k++) {
+        const i = (r * (cols + 1) + k) * 3, ang = skirtAngle(k, cols), sx = Math.sin(ang), cz = Math.cos(ang);
+        const reach = 0.27 + (cz > 0 ? 0.16 : 0.17) * cz, t = Math.min(1, d / reach), hang = Math.max(0, d - reach * 0.7) * 0.62, out = reach * Math.sin((t * Math.PI) / 2) - hang * hang * 0.55;
+        const fold = (Math.sin(ang * 9) * 0.03 + Math.sin(ang * 4 + this.time * 1.6) * 0.02) * v;
+        a[i] += (sx * (waist[0] + out + fold) - a[i]) * w;
+        a[i + 1] += (waist[3] - 0.02 * t - 0.09 * t * t * t - hang * 0.85 - a[i + 1]) * w;
+        a[i + 2] += (-hz + cz * ((cz > 0 ? waist[1] : waist[2]) + out + fold) - a[i + 2]) * w;
+      }
+    }
+  }
 
   /** Mô phỏng vải sau khi đã cập nhật ma trận thế giới. */
-  updateCloth(dt: number, x: number, y: number, z: number): void {
-    const s = this.style.scale;
-    for (const c of this.cloths) c.update(dt, x, z, y, (this.model.waist[2] + 0.05) * s, y + this.model.bind.shL.y * s);
+  updateCloth(dt: number, y: number): void {
+    const m = this.root.matrixWorld.elements, yaw = Math.atan2(m[8], m[10]);
+    HIPS.setFromMatrixPosition(this.joints.hips.matrixWorld); NECK.setFromMatrixPosition(this.joints.head.matrixWorld);
+    for (const c of this.cloths) c.update(dt, HIPS, NECK, yaw, y, (this.model.waist[2] + 0.05) * this.style.scale);
   }
   /** Dời lưới vải theo phần nội suy giữa hai tick để không lệch khỏi thân. */
   offsetCloth(dx: number, dy: number, dz: number): void {

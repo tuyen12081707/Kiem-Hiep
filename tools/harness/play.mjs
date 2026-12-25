@@ -2,12 +2,13 @@
 import { readFileSync } from 'node:fs';
 import { open, OUT, report, state } from './browser.mjs';
 
-const miss = Number(process.argv[2] ?? 0.2), r = report(`bot ${miss}`), { browser, page, logs } = await open();
+const miss = Number(process.argv[2] ?? 0.2), r = report(`bot ${miss} ${process.argv[3] ?? ''}`), { browser, page, logs } = await open();
 await page.addScriptTag({ content: readFileSync(new URL('./bot.js', import.meta.url), 'utf8') });
 await state(page, 'title');
 await page.evaluate((m) => { window.__st = __bot({ speed: 9, miss: m }); }, miss);
 await page.click('text=Bắt Đầu Hành Tẩu');
-await page.click('text=Ngẫu nhiên');
+const path = process.argv[3] ?? 'Kiếm Tu';
+await page.click(`.path >> text=${path}`);
 await page.click('text=Nhập giang hồ');
 const t0 = Date.now();
 let why = 'quá giờ';

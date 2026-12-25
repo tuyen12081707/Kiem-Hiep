@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp01, TAU } from '../core/math';
+import { ART } from '../core/balance';
 import { fxMaterial } from '../engine/materials';
 import type { CharacterRig } from '../entities/CharacterRig';
 
@@ -26,7 +27,7 @@ export class SlashTrail {
     this.mesh = new THREE.Mesh(g, fxMaterial(/* glsl */ `uniform vec3 uCol; uniform float uPow;
       void main(){ float age=clamp(vUv.x,0.,1.), v=clamp(vUv.y,0.,1.); float n=fbm2(vec2(age*3.2+uTime*2.,v*9.));
         float edge=smoothstep(.72,.98,v)*smoothstep(1.,.975,v); float body=pow(v,2.4)*(.35+.9*n); float a=pow(1.-age,1.5);
-        vec3 c=uCol*(body*1.1+edge*3.4)+vec3(1.)*edge*pow(1.-age,4.)*2.2; gl_FragColor=vec4(c*a*uPow,1.); }`, { uCol: this.color, uPow: this.power }));
+        float ink=smoothstep(.35,.75,vn2(vec2(age*2.,v*34.)))*v; vec3 c=uCol*(body*.95+edge*2.2+ink*.55)+vec3(1.)*edge*pow(1.-age,4.)*1.3; gl_FragColor=vec4(c*a*uPow,min((body+edge)*.45,1.)*a); }`, { uCol: this.color, uPow: this.power }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
     this.mesh.renderOrder = 8;
@@ -74,9 +75,10 @@ export function crescentGeometry(): THREE.BufferGeometry {
   return g;
 }
 export const crescentMaterial = (color: THREE.Color): THREE.ShaderMaterial => fxMaterial(/* glsl */ `uniform vec3 uCol; uniform float uFade;
-  void main(){ float v=clamp(vUv.y,0.,1.), t=vUv.x; float ends=smoothstep(0.,.14,t)*smoothstep(1.,.86,t); float n=fbm2(vec2(t*9.,v*3.+uTime*7.));
-    float core=smoothstep(.55,.95,v)*smoothstep(1.01,.96,v); float body=pow(v,1.8)*(.4+n); gl_FragColor=vec4((uCol*(body*1.5+core*3.2)+vec3(1.)*core*1.6)*ends*uFade,1.); }`,
-{ uCol: { value: color }, uFade: { value: 1 } });
+  void main(){ float v=clamp(vUv.y,0.,1.), t=vUv.x; float ends=smoothstep(0.,.14,t)*smoothstep(1.,.86,t); float n=fbm2(vec2(t*9.,v*3.+uTime*7.)), s=vn2(vec2(t*46.,v*2.+uTime*10.)), z=abs(fbm2(vec2(t*13.+uTime*3.,v*6.))-.5);
+    float core=smoothstep(.74,.95,v)*smoothstep(1.01,.965,v), body=pow(v,1.5)*(.35+n), wisp=pow(v,.6)*smoothstep(.55,1.,s)*(1.-v), arc=smoothstep(.035,.0,z)*smoothstep(.15,.6,v); float k=ends*uFade;
+    gl_FragColor=vec4((uCol*(body*.95+core*1.7+wisp*.8+arc*.9)+vec3(1.)*core*.75)*k,min(body*.55+core*.6,1.)*k*.8); }`,
+{ uCol: { value: color }, uFade: { value: 1 } }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
 
 /** Mọi hiệu ứng ngắn hạn dùng pool dựng sẵn, không cấp phát hay compile shader giữa trận. */
 export class VfxSystem {
@@ -96,6 +98,11 @@ export class VfxSystem {
   private readonly ghosts: Ghost[] = [];
   private readonly light: THREE.PointLight;
 
+  /** Độ cao mặt đất, để vòng sáng ôm theo dốc thay vì chìm một nửa. */
+  ground: ((x: number, z: number) => number) | null = null;
+  private phantom: Ghost | null = null;
+  private phantomRig: CharacterRig | null = null;
+  private phantomA = 0;
   constructor(scene: THREE.Scene, light: THREE.PointLight) {
     this.light = light;
     scene.add(this.group);
@@ -113,18 +120,18 @@ export class VfxSystem {
     this.pts.renderOrder = 9;
     this.group.add(this.pts);
 
-    const flat = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+    const flat = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), hilly = new THREE.PlaneGeometry(2, 2, 10, 10).rotateX(-Math.PI / 2);
     const pool = (list: Timed[], n: number, geo: THREE.BufferGeometry, frag: string, blending: THREE.Blending = THREE.AdditiveBlending): void => {
       for (let i = 0; i < n; i++) {
         const u = { uCol: { value: new THREE.Color() }, uT: { value: 0 } };
-        const m = new THREE.Mesh(geo, fxMaterial(`uniform vec3 uCol; uniform float uT; ${frag}`, u, { blending }));
+        const m = new THREE.Mesh(geo === hilly ? geo.clone() : geo, fxMaterial(`uniform vec3 uCol; uniform float uT; ${frag}`, u, { blending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
         m.visible = false;
         m.renderOrder = 4;
         this.group.add(m);
         list.push({ mesh: m, u, t: 0, dur: 0 });
       }
     };
-    pool(this.rings, 14, flat, `void main(){ float r=length(vUv-.5)*2., e=1.-pow(1.-uT,3.); float n=fbm2(vec2(atan(vUv.y-.5,vUv.x-.5)*3.,uTime));
+    pool(this.rings, 18, hilly, `void main(){ float r=length(vUv-.5)*2., e=1.-pow(1.-uT,3.); float n=fbm2(vec2(atan(vUv.y-.5,vUv.x-.5)*3.,uTime));
       float ring=smoothstep(.16,.0,abs(r-e*.9))*(.6+n); float fill=smoothstep(e,.0,r)*.25*(1.-uT); gl_FragColor=vec4(uCol*(ring+fill)*pow(max(1.-uT,0.),1.4)*2.2*step(r,1.),1.); }`);
     pool(this.circles, 16, flat, `void main(){ float r=length(vUv-.5)*2.; float rim=smoothstep(.05,.0,abs(r-.965)); float fill=step(r,uT)*.42; float sweep=smoothstep(.06,.0,abs(r-uT));
       float a=atan(vUv.y-.5,vUv.x-.5); float ticks=smoothstep(.9,1.,sin(a*24.+uTime*1.5))*smoothstep(.08,.0,abs(r-.86)); gl_FragColor=vec4(uCol*(rim*1.5+fill*.7+sweep+ticks)*step(r,1.),1.); }`);
@@ -174,7 +181,10 @@ export class VfxSystem {
   ring(x: number, y: number, z: number, radius: number, c: THREE.Color, dur = 0.5): void {
     const t = this.begin(this.rings, c, dur);
     t.mesh.position.set(x, y + 0.09, z);
-    t.mesh.scale.setScalar(radius);
+    t.mesh.scale.set(radius, 1, radius);
+    const p = t.mesh.geometry.attributes.position as THREE.BufferAttribute, g = this.ground, hug = g && Math.abs(g(x, z) - y) < 0.4;
+    for (let i = 0; i < p.count; i++) p.setY(i, hug ? g(x + p.getX(i) * radius, z + p.getZ(i) * radius) - y : 0);
+    p.needsUpdate = true;
   }
   /** Vòng cảnh báo trên mặt đất, đầy dần cho tới lúc nổ. Trả về hàm hủy. */
   warnCircle(x: number, y: number, z: number, radius: number, c: THREE.Color, dur: number): () => void {
@@ -217,18 +227,22 @@ export class VfxSystem {
   private freeGhost(rig: CharacterRig): Ghost | undefined {
     return this.ghosts.find((x) => x.life <= 0 && x.meshes.length === rig.bodyMeshes.length && x.meshes.every((m, i) => m instanceof THREE.SkinnedMesh === rig.bodyMeshes[i] instanceof THREE.SkinnedMesh));
   }
-  private makeGhost(rig: CharacterRig): Ghost {
-    const mat = fxMaterial(`uniform vec3 uCol; uniform float uA; void main(){ vec3 V=normalize(cameraPosition-vWPos); float f=pow(1.-abs(dot(normalize(vN),V)),1.6); float s=.75+.25*sin(vWPos.y*60.-uTime*9.); gl_FragColor=vec4(uCol*(f*1.1+.13)*uA*s,1.); }`,
+  private makeGhost(rig: CharacterRig, giant = false): Ghost {
+    const mat = giant ? fxMaterial(`uniform vec3 uCol; uniform float uA,uY; void main(){ vec3 V=normalize(cameraPosition-vWPos),N=normalize(vN); float f=pow(1.-abs(dot(N,V)),1.8), n=fbm3(vWPos*1.1+vec3(0.,-uTime*.8,0.)); float vein=smoothstep(.045,0.,abs(n-.5)); float k=uA*smoothstep(1.9,3.6,vWPos.y-uY+n*1.4)*smoothstep(2.5,6.,distance(cameraPosition,vWPos)); float l=.14+.22*max(dot(N,normalize(vec3(.3,.8,.2))),0.); gl_FragColor=vec4((uCol*(l*.8+f*.75+vein*.2)+vec3(.3,.26,.16)*pow(f,5.))*k,(.30+.45*f)*k); }`,
+      { uCol: { value: new THREE.Color() }, uA: { value: 0 }, uY: { value: 0 } }, { side: THREE.FrontSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }) : fxMaterial(`uniform vec3 uCol; uniform float uA; void main(){ vec3 V=normalize(cameraPosition-vWPos); float f=pow(1.-abs(dot(normalize(vN),V)),1.6); float s=.75+.25*sin(vWPos.y*60.-uTime*9.); gl_FragColor=vec4(uCol*(f*1.1+.13)*uA*s,1.); }`,
       { uCol: { value: new THREE.Color() }, uA: { value: 0 } }, { side: THREE.FrontSide });
     const g: Ghost = { meshes: rig.bodyMeshes.map((src) => { const m = src instanceof THREE.SkinnedMesh ? frozenSkin(src, mat) : new THREE.Mesh(src.geometry, mat); m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false; this.group.add(m); return m; }), mat, life: 0, max: 1 };
-    this.ghosts.push(g);
+    if (!giant) this.ghosts.push(g);
     return g;
   }
+  private dropGhost(g: Ghost | null): void { if (!g) return; for (const m of g.meshes) { this.group.remove(m); if (m instanceof THREE.SkinnedMesh) m.skeleton.dispose(); } g.mat.dispose(); }
   /** Dựng sẵn tàn ảnh cho người chơi lúc nạp khu vực, để chiêu đầu tiên không bị khựng. */
   prepareGhosts(rig: CharacterRig, n = 8): void {
-    for (let i = this.ghosts.length - 1; i >= 0; i--) { for (const m of this.ghosts[i].meshes) { this.group.remove(m); if (m instanceof THREE.SkinnedMesh) m.skeleton.dispose(); } this.ghosts[i].mat.dispose(); }
+    this.ghosts.forEach((g) => this.dropGhost(g));
     this.ghosts.length = 0;
     for (let i = 0; i < n; i++) this.makeGhost(rig);
+    this.dropGhost(this.phantom);
+    this.phantom = this.makeGhost(rig, true);
   }
   /** Tàn ảnh: đóng băng tư thế hiện tại của rig thành bản sao phát sáng mờ dần. */
   ghost(rig: CharacterRig, c: THREE.Color, life = 0.5): void {
@@ -238,10 +252,35 @@ export class VfxSystem {
     (g.mat.uniforms.uCol.value as THREE.Color).copy(c);
     rig.bodyMeshes.forEach((src, i) => { const m = g.meshes[i]; m.geometry = src.geometry; if (m instanceof THREE.SkinnedMesh && src instanceof THREE.SkinnedMesh) m.skeleton.bones.forEach((b, k) => b.matrixWorld.copy(src.skeleton.bones[k].matrixWorld)); m.matrix.copy(src.matrixWorld); m.matrixWorldNeedsUpdate = true; m.visible = true; });
   }
+  /** Pháp tướng: nửa thân trên hiện giữa mây, bản sao khổng lồ bắt chước động tác của nhân vật, đứng sau lưng. */
+  phantomOn(rig: CharacterRig, c: THREE.Color): void {
+    if (!this.phantom || this.phantom.meshes.length !== rig.bodyMeshes.length) return;
+    this.phantomRig = rig;
+    this.phantom.life = 1;
+    (this.phantom.mat.uniforms.uCol.value as THREE.Color).copy(c);
+  }
+  phantomOff(): void { if (this.phantom) this.phantom.life = 0; }
+  private readonly pm = new THREE.Matrix4();
+  private readonly pt = new THREE.Matrix4();
+  private tickPhantom(dt: number): void {
+    const g = this.phantom, rig = this.phantomRig;
+    if (!g) return;
+    this.phantomA += ((g.life > 0 ? 1 : 0) - this.phantomA) * (1 - Math.exp(-5 * dt));
+    const on = rig !== null && this.phantomA > 0.01;
+    for (const m of g.meshes) m.visible = on;
+    if (!on || !rig) return;
+    const o = rig.root.position;
+    g.mat.uniforms.uA.value = this.phantomA;
+    g.mat.uniforms.uY.value = o.y;
+    const k = ART.dharma.scale * (0.6 + 0.4 * this.phantomA), yaw = rig.root.rotation.y;
+    this.pm.makeTranslation(o.x - Math.sin(yaw) * ART.dharma.back, o.y - 0.4, o.z - Math.cos(yaw) * ART.dharma.back).multiply(this.pt.makeScale(k, k, k)).multiply(this.pt.makeTranslation(-o.x, -o.y, -o.z));
+    rig.bodyMeshes.forEach((src, i) => { const m = g.meshes[i]; m.geometry = src.geometry; if (m instanceof THREE.SkinnedMesh && src instanceof THREE.SkinnedMesh) m.skeleton.bones.forEach((b, j) => b.matrixWorld.multiplyMatrices(this.pm, src.skeleton.bones[j].matrixWorld)); m.matrix.multiplyMatrices(this.pm, src.matrixWorld); m.matrixWorldNeedsUpdate = true; });
+  }
   /** Hình học của tàn ảnh mượn từ rig, nên phải nhả ra trước khi rig bị hủy. */
-  releaseGhosts(): void { for (const g of this.ghosts) { g.life = 0; for (const m of g.meshes) m.visible = false; } }
+  releaseGhosts(): void { for (const g of this.ghosts) { g.life = 0; for (const m of g.meshes) m.visible = false; } if (this.phantom) { this.phantom.life = 0; this.phantomA = 0; for (const m of this.phantom.meshes) m.visible = false; } this.phantomRig = null; }
 
   update(dt: number): void {
+    this.tickPhantom(dt);
     const p = this.pPos, v = this.pVel, m = this.pMeta, b = this.pBase, c = this.pCol;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const j = i * 4;

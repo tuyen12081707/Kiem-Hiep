@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2, makeRng, noise2, TAU } from '../core/math';
+import { TOUCH } from '../engine/device';
 import { depthFor, FOG_GLSL, fxMaterial, NOISE_GLSL, pbr, U, type PatchOptions } from '../engine/materials';
 
 /** Thư viện đạo cụ procedural dùng chung cho các khu vực. */
@@ -9,6 +10,8 @@ export interface Placement { x: number; y: number; z: number; rot?: number; scal
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 
 export function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, list: Placement[], opts: { cast?: boolean; receive?: boolean; depth?: THREE.Material } = {}): THREE.InstancedMesh {
+  // Cỏ không có va chạm nên điện thoại bớt gần một nửa
+  if (TOUCH && opts.cast === false && list.length > 400) list = list.filter((_, i) => i % 5 < 3);
   const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length));
   mesh.count = list.length;
   list.forEach((p, i) => {
@@ -62,7 +65,7 @@ export function terrain(x0: number, x1: number, z0: number, z1: number, step: nu
   return m;
 }
 
-export function rockGeometry(seed: number, detail = 4): THREE.BufferGeometry {
+export function rockGeometry(seed: number, detail = TOUCH ? 3 : 4): THREE.BufferGeometry {
   const g = new THREE.IcosahedronGeometry(1, detail), p = g.attributes.position as THREE.BufferAttribute, v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
@@ -77,16 +80,19 @@ export function rockGeometry(seed: number, detail = 4): THREE.BufferGeometry {
 }
 
 export function bambooCulm(): THREE.BufferGeometry {
-  const pts: THREE.Vector2[] = [], nodes = 11, h = 12;
+  const pts: THREE.Vector2[] = [], nodes = TOUCH ? 7 : 11, h = 12;
   for (let i = 0; i < nodes; i++) {
     const t = i / nodes, r = 0.068 * (1 - t * 0.62), y = t * h;
-    pts.push(new THREE.Vector2(r * 1.16, y), new THREE.Vector2(r * 0.96, y + 0.05), new THREE.Vector2(r * 0.95, y + h / nodes - 0.04));
+    pts.push(new THREE.Vector2(r * 1.16, y), new THREE.Vector2(r * 0.96, y + 0.05));
+    if (!TOUCH) pts.push(new THREE.Vector2(r * 0.95, y + h / nodes - 0.04));
   }
   pts.push(new THREE.Vector2(0.012, h));
-  return new THREE.LatheGeometry(pts, 7);
+  return new THREE.LatheGeometry(pts, TOUCH ? 4 : 7);
 }
 /** Một nhánh lá trúc: các lá nhọn xòe quanh cành. uv.y = 1 ở ngọn lá để gió rung mạnh hơn. */
 export function leafSpray(count: number, size: number, seed: number, droop = 0.5): THREE.BufferGeometry {
+  // Điện thoại: ít lá hơn nhưng to hơn, tán nhìn vẫn dày
+  if (TOUCH) { count = Math.ceil(count * 0.6); size *= 1.2; }
   const rng = makeRng(seed), pos: number[] = [], uv: number[] = [], nor: number[] = [];
   const m = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion();
   for (let i = 0; i < count; i++) {
@@ -223,6 +229,7 @@ export class Falling {
         void main(){ vec3 c=mix(uA,uB,vS)*uTint*(uLight*(.45+.55*vL)+uGlow); gl_FragColor=vec4(wuxiaFog(c,vWPos),1.); }`,
     });
     this.mesh = new THREE.InstancedMesh(g, mat, count);
+    if (TOUCH) this.mesh.count = Math.ceil(count * 0.6);
     this.mesh.frustumCulled = false;
   }
   update(c: THREE.Vector3): void { this.center.value.copy(c); }

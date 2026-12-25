@@ -1,0 +1,93 @@
+import * as THREE from 'three';
+import { ELEMENTS, MOVE_ATTACKS, PLAYER, PLAYER_COMBO, PLAYER_EXECUTE } from '../core/balance';
+import { lerp, lerpAngle } from '../core/math';
+import type { AttackDef, ClipName, EnemyDef } from '../core/types';
+import type { GameContext } from '../game/context';
+import { FLAG, PK, type NetEvent, type NetState } from '../net/wire';
+import type { Avatar } from './Avatar';
+import { CLIPS } from './clips';
+import { Enemy } from './EnemyFactory';
+import { avatarStyle } from './rigStyles';
+
+const DEF: EnemyDef = { kind: 'bandit', name: '', element: 'kim', hp: 1, posture: 1, postureRegen: 0, attack: 0, walk: 0, run: 0, radius: PLAYER.radius, height: PLAYER.height, scale: 1, aggro: 0, preferred: 0, flinch: 0, stones: 0, boss: false, attacks: [] };
+const ATTACKS: Record<string, AttackDef> = Object.fromEntries([...PLAYER_COMBO, ...Object.values(MOVE_ATTACKS), PLAYER_EXECUTE].map((d) => [d.id, d]));
+const TRAIL = new THREE.Color(0.75, 0.85, 1);
+
+/** Người chơi khác trong võ đài. Chỉ dựng lại những gì máy kia gửi, không tự nghĩ và không tự gây sát thương. */
+export class RemoteFoe extends Enemy {
+  override readonly remote = true;
+  private readonly buffer: NetState[] = [];
+  /** Việc chờ diễn, tách khỏi mẫu vị trí để gói tới dồn cục cũng không mất động tác. */
+  private queue: NetEvent[] = [];
+  private offset = Infinity;
+  private seen = -1;
+  private heard = performance.now();
+  private placed = false;
+  kills = 0; deaths = 0;
+  constructor(ctx: GameContext, readonly slot: string, readonly name: string, look: Avatar, private readonly onEvent: (foe: RemoteFoe, e: NetEvent) => void) {
+    super(ctx, 'bandit', { def: { ...DEF, name }, style: avatarStyle(look), trail: TRAIL });
+    this.rig.setVisible(false);
+    this.alive = false;
+  }
+  /** Đồng hồ của máy kia tại khung hình đang dựng. */
+  private get playhead(): number { return performance.now() - this.offset - PK.delay; }
+  /** Đã tới lúc diễn việc xảy ra ở thời điểm t bên máy kia chưa. */
+  due(t: number): boolean { return t <= this.playhead; }
+  hear(s: NetState): void {
+    const now = performance.now(), last = this.buffer[this.buffer.length - 1];
+    this.heard = now;
+    // Lùi hẳn về trước nghĩa là trạng thái cũ của người ngồi trước để lại: bắt đầu lại
+    if (last && s.t < last.t - 3000) { this.buffer.length = 0; this.offset = Infinity; this.seen = -1; this.queue.length = 0; }
+    else if (last && s.t <= last.t) return;
+    // Lấy gói tới nhanh nhất làm mốc giờ, nới dần để theo được khi đường truyền đổi
+    this.offset = Math.min(this.offset + 1, now - s.t);
+    this.buffer.push(s);
+    for (const e of s.events) if (e[0] > this.seen && this.queue.length < 200) { this.seen = e[0]; this.queue.push(e); }
+    if (this.buffer.length > 30) this.buffer.shift();
+  }
+
+  override update(dt: number): void {
+    const b = this.buffer, now = this.playhead;
+    if (!b.length) return;
+    while (b.length > 2 && b[1].t <= now) b.shift();
+    const a = b[0], c = b[1] ?? a, k = c.t > a.t ? Math.max(0, Math.min(1.25, (now - a.t) / (c.t - a.t))) : 0, s = k > 0.5 ? c : a;
+    const x = lerp(a.x, c.x, k), y = lerp(a.y, c.y, k), z = lerp(a.z, c.z, k), jump = !this.placed || Math.hypot(x - this.pos.x, z - this.pos.z) > 5;
+    this.pos.set(x, y, z);
+    this.yaw = lerpAngle(a.yaw, c.yaw, Math.min(1, k));
+    if (jump) { this.prev.copy(this.pos); this.prevYaw = this.yaw; this.placed = true; for (const q of this.rig.cloths) q.reset(); }
+    const fresh = performance.now() - this.heard < PK.stale, alive = (s.flags & FLAG.alive) > 0 && fresh;
+    if (alive !== this.alive) this.setAlive(alive, fresh);
+    Object.assign(this, { hp: s.hp, maxHp: s.maxHp, posture: s.posture, maxPosture: s.maxPosture, kills: s.kills, deaths: s.deaths, element: ELEMENTS[s.element], brokenT: s.flags & FLAG.broken ? 0.5 : 0, grounded: (s.flags & FLAG.grounded) > 0 });
+    Object.assign(this.loco, { speed: lerp(a.speed, c.speed, Math.min(1, k)), dirX: s.dirX, dirZ: s.dirZ, vy: s.vy, grounded: this.grounded, guard: (s.flags & FLAG.guard) > 0, combat: (s.flags & FLAG.combat) > 0 });
+    while (this.queue.length && this.queue[0][1] <= now) {
+      const e = this.queue.shift() as NetEvent;
+      // Trễ quá một giây thì bỏ đòn và hiệu ứng, chỉ giữ tư thế để không bị kẹt dáng cũ
+      if (now - e[1] < 1000 || e[2] === 'p' || e[2] === 'f' || e[2] === 's') this.apply(e);
+    }
+    if (this.attack && this.tickAttack(dt) === 'active') this.ctx.sound(this.attack.def.kind === 'normal' ? 'slash' : 'slashHeavy', this.pos, 0.8);
+  }
+  private setAlive(on: boolean, fresh: boolean): void {
+    this.alive = on;
+    this.alerted = on;
+    this.attack = null;
+    this.rig.dissolve.value = 0;
+    this.rig.setVisible(on || fresh);
+    if (on) this.rig.stop(0.05);
+    else if (fresh) { this.rig.playFor('death', 1.6, true); this.ctx.sound('death', this.pos); }
+  }
+  private apply(e: NetEvent): void {
+    const [, , kind, ...v] = e, n = (i: number, hi = 5): number => Math.max(0, Math.min(hi, Number(v[i]) || 0)), clip = String(v[0]) as ClipName;
+    if (kind === 'a') { const d = ATTACKS[String(v[0])]; if (d && this.alive) this.startAttack(d, Math.max(0.5, n(1, 3))); }
+    else if (kind === 'p') { if (Object.hasOwn(CLIPS, clip)) { this.attack = null; this.rig.play(clip, n(1), n(2), n(3), n(4, 1)); } }
+    else if (kind === 'f') { if (Object.hasOwn(CLIPS, clip)) { this.attack = null; this.rig.playFor(clip, n(1), v[2] === 1, n(3, 1)); } }
+    else if (kind === 's') { this.attack = null; this.rig.stop(n(0, 1)); }
+    else this.onEvent(this, e);
+  }
+  // Mọi phán quyết nằm ở máy kia
+  protected override limitLunge(): number { return 0; }
+  override addPosture(): boolean { return false; }
+  override onBroken(): void { /* máy kia quyết định */ }
+  override onHurt(): void { /* máy kia quyết định */ }
+  override onDeath(): void { /* máy kia quyết định */ }
+  override recoverFromBroken(): void { /* máy kia quyết định */ }
+}

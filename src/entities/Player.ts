@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { CANCEL, COMBAT, DASH, ELEMENTS, ELEMENT_INFO, MOVE, PLAYER, PLAYER_EXECUTE, REALMS, SKILLS, UPGRADES, UPGRADE_IDS, upgradeCost } from '../core/balance';
-import { clamp01, damp, wrapAngle } from '../core/math';
+import { buildMods, CRIT_BASE, newBuild, rootBonus, TRIAL, type Build, type Mods, type TalentId } from '../core/build';
+import { ART, CANCEL, COMBAT, DASH, ELEMENTS, ELEMENT_INFO, MEDITATE, MOVE, PLAYER, PLAYER_EXECUTE, POWER, REALM, REALMS, SKILLS, SKILL_IDS, UPGRADES, UPGRADE_IDS, upgradeCost } from '../core/balance';
+import { clamp, clamp01, damp, wrapAngle } from '../core/math';
 import type { Element, SkillId, UpgradeId } from '../core/types';
+import { hotColor } from '../combat/ArtSystem';
 import { canCancelAttack, nextParryWindow, pickMove, type GuardInput } from '../combat/formulas';
 import type { Progress } from '../engine/SaveStore';
 import { JADE } from '../fx/VfxSystem';
@@ -11,7 +13,8 @@ import { defaultAvatar, type Avatar } from './Avatar';
 import { CharacterRig } from './CharacterRig';
 import { avatarStyle } from './rigStyles';
 
-type State = 'free' | 'dodge' | 'cast' | 'drink' | 'meditate';
+type State = 'free' | 'dodge' | 'cast' | 'drink' | 'meditate' | 'levitate' | 'fly';
+const INSTANT = ['talisman', 'thunder', 'array', 'dharma', 'palm', 'domain'] as const;
 
 /** Người chơi: điều khiển, cảnh giới, tu luyện và phòng thủ. */
 export class Player extends Actor {
@@ -40,7 +43,22 @@ export class Player extends Actor {
   private parryOk = false;
   private drank = false;
   private evadeCd = 0;
+  /** Thời gian đã ngồi thiền, để hồi phục tăng dần. */
+  private zenT = 0;
+  private zenFull = false;
   private executeTarget: Actor | null = null;
+  /** Linh quang hộ thể còn lại, và thời gian chờ trước khi tự hồi. */
+  shield = 0; maxShield = 0;
+  private shieldWait = 0;
+  /** Còn lượt Nguyên Anh tái sinh. */
+  rebirth = false;
+  costMul = 1;
+  cooldownMul = 1;
+  /** Độ cao khi ngự kiếm. */
+  private altitude = 0;
+  private board = -1;
+  /** Điểm camera nhìn theo: gồm cả độ cao khi bay. */
+  readonly focus = new THREE.Vector3();
 
   constructor(ctx: GameContext) {
     super(ctx, avatarStyle(defaultAvatar()), 'player', PLAYER.radius, PLAYER.height, JADE);
@@ -49,16 +67,31 @@ export class Player extends Actor {
   }
 
   // ───────────── Tu luyện ─────────────
+  readonly build: Build = newBuild();
+  mods: Mods = buildMods(this.build);
+  /** Số lần ngộ đạo còn nợ: mỗi lần đột phá được chọn một thiên phú. */
+  get talentsOwed(): number { return this.realm - this.build.talents.length; }
+  pickTalent(t: TalentId): boolean { if (this.talentsOwed <= 0 || this.build.talents.includes(t)) return false; this.build.talents.push(t); this.recompute(); return true; }
+  buyPill(): boolean { if (this.build.pills >= TRIAL.maxPills || this.stones < TRIAL.pillCost) return false; this.stones -= TRIAL.pillCost; this.build.pills++; return true; }
+  /** Hệ số sát thương theo linh căn, lúc nguy kịch và chí mạng. */
+  strikeBonus(e: Element): { mul: number; crit: boolean } {
+    const m = this.mods, crit = m.crit > 0 && Math.random() < m.crit;
+    return { crit, mul: (1 + rootBonus(this.build.roots, e, m.root)) * (this.hp < this.maxHp * 0.3 ? 1 + m.desperate : 1) * (crit ? 1 + CRIT_BASE + m.critDmg : 1) };
+  }
   recompute(refill = false): void {
-    const r = REALMS[this.realm].mul, u = this.upgrades, hpFrac = this.maxHp > 1 ? this.hp / this.maxHp : 1;
-    this.maxHp = Math.round((PLAYER.hp + UPGRADES.thePhach.per * u.thePhach) * r);
-    this.maxMp = Math.round((PLAYER.mp + UPGRADES.noiLuc.per * u.noiLuc) * (1 + (r - 1) * 0.6));
+    const m = this.mods = buildMods(this.build), r = REALMS[this.realm].mul, u = this.upgrades, hpFrac = this.maxHp > 1 ? this.hp / this.maxHp : 1;
+    this.maxHp = Math.round((PLAYER.hp + UPGRADES.thePhach.per * u.thePhach) * r * (1 + m.hp));
+    this.maxMp = Math.round((PLAYER.mp + UPGRADES.noiLuc.per * u.noiLuc) * (1 + (r - 1) * 0.6) * (1 + m.mp));
     this.maxPosture = PLAYER.posture + 8 * u.thePhach;
-    this.attackPower = PLAYER.attack * (1 + UPGRADES.congLuc.per * u.congLuc) * r;
-    this.skillPower = 1 + 0.08 * u.noiLuc;
-    this.mpRegen = PLAYER.mpRegen * (1 + UPGRADES.hoiKhi.per * u.hoiKhi) * r;
+    this.attackPower = PLAYER.attack * (1 + UPGRADES.congLuc.per * u.congLuc) * r * (1 + m.attack);
+    this.skillPower = (1 + 0.08 * u.noiLuc) * (this.realm >= REALM.immortal ? POWER.immortalPower : 1) * (1 + m.skill);
+    this.costMul = this.realm >= REALM.immortal ? POWER.immortalCost : 1;
+    this.cooldownMul = (this.realm >= REALM.haste ? POWER.haste : 1) * (1 - m.cooldown);
+    this.maxShield = this.realm >= REALM.shield ? Math.round(this.maxHp * POWER.shield.fraction) : 0;
+    this.shield = refill ? this.maxShield : Math.min(this.shield, this.maxShield);
+    this.mpRegen = PLAYER.mpRegen * (1 + UPGRADES.hoiKhi.per * u.hoiKhi) * r * (1 + m.regen);
     this.postureRegen = PLAYER.postureRegen * (1 + UPGRADES.hoiKhi.per * u.hoiKhi);
-    this.attackSpeed = 1 + this.realm * 0.05;
+    this.attackSpeed = 1 + Math.min(this.realm, 5) * 0.05 + m.haste;
     if (refill) { this.hp = this.maxHp; this.mp = this.maxMp; }
     else { this.hp = Math.min(this.maxHp, Math.max(1, Math.round(this.maxHp * hpFrac))); this.mp = Math.min(this.mp, this.maxMp); }
   }
@@ -75,10 +108,12 @@ export class Player extends Actor {
   breakthrough(): boolean {
     if (!this.canBreakthrough()) return false;
     this.stones -= REALMS[++this.realm].cost;
+    for (const id of SKILL_IDS) if (SKILLS[id].cost === 0 && SKILLS[id].realm <= this.realm) this.skills.add(id);
+    this.rebirth = this.realm >= REALM.rebirth;
     this.recompute(true);
     return true;
   }
-  canLearn(id: SkillId): boolean { return !this.skills.has(id) && this.stones >= SKILLS[id].cost && this.realm >= SKILLS[id].realm; }
+  canLearn(id: SkillId): boolean { return !this.skills.has(id) && SKILLS[id].cost > 0 && this.stones >= SKILLS[id].cost && this.realm >= SKILLS[id].realm; }
   learn(id: SkillId): boolean {
     if (!this.canLearn(id)) return false;
     this.stones -= SKILLS[id].cost;
@@ -97,6 +132,7 @@ export class Player extends Actor {
     this.setAvatar(p.avatar);
     this.stones = p.stones;
     this.realm = p.realm;
+    Object.assign(this.build, { path: p.path, roots: { els: [...p.roots.els], odd: p.roots.odd }, talents: [...p.talents], seed: p.seed, pills: p.pills, name: p.name });
     Object.assign(this.upgrades, p.upgrades);
     this.skills.clear();
     for (const s of p.skills) this.skills.add(s);
@@ -107,7 +143,9 @@ export class Player extends Actor {
     this.state = 'free';
     this.attack = null;
     this.brokenT = this.hurtT = this.invuln = this.posture = 0;
-    this.potions = PLAYER.potions;
+    this.potions = PLAYER.potions + buildMods(this.build).potions;
+    this.rebirth = this.realm >= REALM.rebirth;
+    this.stow();
     this.velocity.set(0, 0);
     this.rig.stop(0.01);
     this.rig.dissolve.value = 0;
@@ -117,6 +155,7 @@ export class Player extends Actor {
   setElement(e: Element): void {
     this.element = e;
     this.rig.bladeMaterial.emissive.set(ELEMENT_INFO[e].color);
+    this.trail.setColor(hotColor(e), 0.85);
   }
   gainMp(v: number): void { this.mp = Math.min(this.maxMp, this.mp + v); }
 
@@ -150,15 +189,38 @@ export class Player extends Actor {
     this.rig.playFor('broken', COMBAT.playerBrokenTime);
     this.ctx.events.emit('notice', { text: 'Thế thủ đã vỡ!', tone: 'warn' });
   }
+  /** Hộ thể chịu đòn trước; hết máu mà còn Nguyên Anh thì sống lại tại chỗ. */
+  override limitDamage(d: number): number {
+    this.shieldWait = POWER.shield.delay;
+    d = Math.max(1, Math.round(d * (1 - this.mods.reduce)));
+    if (this.shield > 0) {
+      const a = Math.min(this.shield, d), c = hotColor(this.element);
+      this.shield -= a;
+      d -= a;
+      this.ctx.spells.dome(this.pos.x, this.pos.y + this.liftY + 0.9, this.pos.z, 1.25, c, this.shield > 0 ? 0.35 : 0.6);
+      if (this.shield <= 0) { this.ctx.sound('guardBreak', undefined, 0.5); this.ctx.vfx.sparks(this.center(), c, 24, 7); }
+    }
+    if (d < this.hp || !this.rebirth) return d;
+    this.rebirth = false;
+    this.invuln = 2;
+    this.ctx.spells.pillar(this.pos.x, this.pos.y, this.pos.z, 1.6, 12, REBORN, 1.2);
+    this.ctx.vfx.ring(this.pos.x, this.pos.y, this.pos.z, 6, REBORN, 0.9);
+    this.ctx.vfx.aura(this.pos, REBORN, 70, 2.4, true);
+    this.ctx.sound('breakthrough');
+    this.ctx.engine.slowMotion(0.7, 0.3);
+    this.ctx.events.emit('notice', { text: 'Nguyên Anh tái sinh', tone: 'gold' });
+    return this.hp - Math.round(this.maxHp * POWER.rebirthHp);
+  }
   onHurt(_from: THREE.Vector3, _damage: number, heavy: boolean): void {
     this.invuln = Math.max(this.invuln, COMBAT.hurtInvuln);
     this.ctx.sound('hurt');
-    if (this.armor && !heavy) return;
+    if ((this.armor || (this.mods.steady > 0 && this.attack)) && !heavy) return;
     this.interrupt();
     this.hurtT = COMBAT.hurtTime * (heavy ? 1.35 : 1);
     this.rig.playFor('hurt', this.hurtT + 0.1);
   }
   private interrupt(): void {
+    this.land();
     this.attack = null;
     this.state = 'free';
     this.armor = false;
@@ -177,12 +239,71 @@ export class Player extends Actor {
 
   // ───────────── Hành động ─────────────
   beginCast(time: number, armor = false): void {
+    this.land();
     this.cancelAttack();
     this.state = 'cast';
     this.stateT = time;
     this.armor = armor;
     this.guarding = false;
   }
+  // ───────────── Ngự kiếm phi hành ─────────────
+  private startFly(): void {
+    const { spells, vfx, cam } = this.ctx, c = hotColor(this.element);
+    if (!this.ctx.skills.takeOff()) return;
+    this.endAction();
+    this.ctx.skills.clearQueue();
+    this.state = 'fly';
+    this.altitude = ART.fly.height;
+    this.rig.lift = 0;
+    this.rig.play('ride', 0.3, 0.3, 0.3, 0.2);
+    this.rig.playFor('ride', 0.9, true, 0.2);
+    this.board = spells.take(c);
+    vfx.ring(this.pos.x, this.pos.y, this.pos.z, 2.4, c, 0.5);
+    vfx.dust(this.pos.x, this.pos.y, this.pos.z, 18, 2.4, DUST2, 0.35);
+    spells.pillar(this.pos.x, this.pos.y, this.pos.z, 0.8, 5, c, 0.5);
+    this.ctx.sound('summon', undefined, 0.5);
+    this.ctx.sound('dash');
+    cam.kick(8);
+  }
+  private stow(): void { if (this.board >= 0) this.ctx.spells.drop(this.board); this.board = -1; this.rig.lift = 0; this.rig.bank = 0; }
+  /** Rời kiếm tại độ cao hiện tại rồi rơi xuống tự nhiên. */
+  land(): void {
+    if (this.state !== 'fly') return;
+    const h = this.liftY;
+    this.stow();
+    this.state = 'free';
+    this.pos.y += h; this.prev.y += h;
+    this.vy = 0;
+    this.grounded = h < 0.05;
+    this.airJumps = PLAYER.airJumps;
+    this.rig.stop(0.001);
+  }
+  private tickFly(dt: number, wishYaw: number, moving: boolean): void {
+    const { input, vfx } = this.ctx, a = ART.fly, c = hotColor(this.element);
+    this.mp -= ((this.loco.combat ? a.combatDrain : a.drain) + this.mpRegen) * this.costMul * dt;
+    if (this.mp <= 0) { this.mp = 0; this.land(); this.ctx.events.emit('notice', { text: 'Nội lực cạn, không giữ được phi kiếm', tone: 'warn' }); return; }
+    this.ctx.cam.pull(1.2, 0.2);
+    this.altitude = clamp(this.altitude + ((input.isHeld('up') ? 1 : 0) - (input.isHeld('guard') ? 1 : 0)) * a.climb * dt, a.min, a.max);
+    this.rig.lift = damp(this.rig.lift, this.altitude, 5, dt);
+    const turn = wrapAngle(wishYaw - this.yaw);
+    this.rig.bank = damp(this.rig.bank, moving ? clamp(-turn * 0.7, -0.45, 0.45) : 0, 6, dt);
+    if (this.velocity.length() > 3) {
+      const s = Math.sin(this.yaw), k = Math.cos(this.yaw), y = this.pos.y + this.liftY;
+      vfx.particle(this.pos.x - s * 1.3 + (Math.random() - 0.5) * 0.3, y, this.pos.z - k * 1.3 + (Math.random() - 0.5) * 0.3, 0, 0.2, 0, c, 0.07, 0.7, 0, 1, true, 1.5);
+    }
+  }
+  override interpolate(alpha: number, dt: number): void {
+    super.interpolate(alpha, dt);
+    const lift = this.liftY, y = this.renderPos.y + lift, yaw = this.rig.root.rotation.y, s = Math.sin(yaw), c = Math.cos(yaw);
+    this.focus.copy(this.renderPos).setY(this.state === 'fly' ? y - 0.75 : this.renderPos.y);
+    if (this.board < 0) return;
+    // Thân kiếm nằm ngang dưới chân, chuôi ở phía sau
+    BOARD_TIP.set(s, Math.sin(this.rig.bank) * 0.1 - 0.02, c);
+    BOARD_POS.set(this.renderPos.x + s * 1.75, y - 0.045, this.renderPos.z + c * 1.75);
+    this.ctx.spells.pose(this.board, BOARD_POS, BOARD_TIP, 1.9 * clamp01(this.rig.lift / 0.6));
+  }
+  override place(x: number, z: number, yaw: number): void { this.stow(); if (this.state === 'fly') { this.state = 'free'; this.rig.stop(0.001); } super.place(x, z, yaw); }
+
   setMeditate(on: boolean): void {
     if (on) { this.cancelAttack(); this.state = 'meditate'; this.velocity.set(0, 0); this.rig.playFor('meditate', 1.4, true, 0.3); }
     else if (this.state === 'meditate') { this.state = 'free'; this.rig.stop(0.35); }
@@ -232,6 +353,7 @@ export class Player extends Actor {
     if (this.brokenT > 0) this.brokenT = Math.max(0, this.brokenT - dt);
     this.tickPosture(this.guarding ? dt * 0.6 : dt);
     this.gainMp(this.mpRegen * dt);
+    if (this.shield < this.maxShield && (this.shieldWait -= dt) <= 0) this.shield = Math.min(this.maxShield, this.shield + this.maxShield * POWER.shield.regen * dt);
 
     const { f, r } = input.direction();
     const sn = Math.sin(cam.yaw), cs = Math.cos(cam.yaw);
@@ -244,7 +366,7 @@ export class Player extends Actor {
     });
 
     const stunned = this.hurtT > 0 || this.brokenT > 0;
-    if (this.state !== 'free' && this.state !== 'meditate') {
+    if (this.state !== 'free' && this.state !== 'meditate' && this.state !== 'levitate' && this.state !== 'fly') {
       this.stateT -= dt;
       if (this.stateT <= 0) { this.state = 'free'; this.armor = false; }
     }
@@ -252,9 +374,9 @@ export class Player extends Actor {
     const canCancel = !stunned && !executing && (this.state !== 'cast' || skills.cancelable) && this.state !== 'meditate' && !skills.dashing;
     // Cắt được động tác thừa: pha chuẩn bị, pha thu chiêu, hoặc ngay khi nhát chém đã trúng
     const open = canCancel && canCancelAttack(this.attack?.phase ?? null, (this.attack?.hit.size ?? 0) > 0);
-    const airborne = !this.grounded && this.pos.y - this.ctx.collision.heightAt(this.pos.x, this.pos.z) > MOVE.plunge.minHeight;
+    const airborne = this.state === 'fly' || !this.grounded && this.pos.y - this.ctx.collision.heightAt(this.pos.x, this.pos.z) > MOVE.plunge.minHeight;
     const dodgeOpen = this.state !== 'dodge' || this.stateT < PLAYER.dodge.time * 0.55;
-    const move = (key: 'wave' | 'dash' | 'attack'): boolean => {
+    const move = (key: 'wave' | 'dash' | 'attack' | 'swords' | 'thunder'): boolean => {
       const d = input.directionAt(key), id = pickMove({ key, forward: d.f, side: d.r, airborne, dodging: this.sinceDodge < 0.22 || this.state === 'dodge', comboHits: skills.comboHits });
       if (!id || !skills.moves.ready(id)) return false;
       this.endAction();
@@ -263,6 +385,22 @@ export class Player extends Actor {
     };
 
     const yawOf = (d: { f: number; r: number }): number => (d.f || d.r ? Math.atan2(sn * d.f - cs * d.r, cs * d.f + sn * d.r) : moving ? wishYaw : this.yaw);
+
+    if (input.peek('meditate')) {
+      if (this.state === 'levitate') { input.consume('meditate'); this.endAction(0.35); }
+      else if (open && this.grounded && this.state === 'free' && !moving) { input.consume('meditate'); this.startLevitate(); }
+    }
+    if (this.state === 'levitate') { if (moving && open) this.endAction(0.25); else this.tickLevitate(dt); }
+
+    if (open && input.peek('fly')) {
+      if (this.state === 'fly') { input.consume('fly'); this.land(); }
+      else if (dodgeOpen) { input.consume('fly'); this.startFly(); }
+    }
+    if (this.state === 'fly') {
+      // Khi bay, Space và chuột phải chỉnh độ cao, Shift tăng tốc
+      input.consume('guard'); input.consume('jump'); input.consume('dodge'); input.consume('potion');
+      this.tickFly(dt, wishYaw, moving);
+    }
 
     // Thứ tự ưu tiên: đỡ > né > nhảy > tuyệt kỹ > đánh thường > uống
     if (input.peek('guard') && open && this.state !== 'dodge') {
@@ -275,7 +413,7 @@ export class Player extends Actor {
       const lock = this.ctx.lockTarget;
       if (lock) this.yaw = this.yawTo(lock.pos); else this.faceNearestThreat();
     }
-    this.guarding = input.isHeld('guard') && canCancel && this.state === 'free' && !this.attack;
+    this.guarding = input.isHeld('guard') && canCancel && this.grounded && this.state === 'free' && !this.attack;
 
     if (open && this.state !== 'dodge' && this.dodgeCd <= 0 && input.consume('dodge')) { this.endAction(); const d = input.directionAt('dodge'); this.startDodge(d.f || d.r || moving ? yawOf(d) : this.yaw + Math.PI); }
     if (open && dodgeOpen && input.peek('jump') && (this.grounded || this.airJumps > 0)) {
@@ -286,10 +424,13 @@ export class Player extends Actor {
     }
     if (canCancel && input.peek('dash')) {
       input.consume('dash');
+      if (this.state === 'fly') this.land();
       if (!move('dash') && skills.startDash(yawOf(input.directionAt('dash')))) { this.state = 'cast'; this.stateT = DASH.time; this.guarding = false; }
     }
     if (open && dodgeOpen) {
-      if (input.consume('swords')) skills.swords();
+      const art = INSTANT.find((a) => input.consume(a));
+      if (art) { if (!(art === 'thunder' && move('thunder'))) this.castArt(art); }
+      else if (input.consume('swords')) { if (!move('swords')) skills.swords(); }
       else if (input.consume('wave')) { if (!move('wave')) skills.wave(); }
       else if (input.consume('attack')) {
         const t = this.attack ? null : this.findExecutable();
@@ -303,7 +444,9 @@ export class Player extends Actor {
     if (this.attack) {
       if (executing && this.executeTarget?.alive) this.yaw = this.yawTo(this.executeTarget.pos);
       const id = this.attack.def.id;
-      skills.moves.onPhase(id, this.tickAttack(dt));
+      const ev = this.tickAttack(dt);
+      skills.moves.onPhase(id, ev);
+      if (ev === 'active') { skills.arts.onSwing(); if (id === 'combo3') skills.arts.onComboFinish(); }
       skills.tryChain();
       // Đang giữ phím chạy thì bỏ phần thu chiêu, bước đi luôn
       const a = this.attack as typeof this.attack | null;
@@ -326,18 +469,19 @@ export class Player extends Actor {
 
   private moveLocomotion(dt: number, moving: boolean, wishYaw: number, stunned: boolean): void {
     const { input, lockTarget } = this.ctx;
-    const free = !stunned && !this.attack && (this.state === 'free' || this.state === 'drink') && !this.ctx.skills.dashing;
-    const sprint = input.isHeld('sprint') && moving && !this.guarding && this.state === 'free';
+    const free = !stunned && !this.attack && (this.state === 'free' || this.state === 'drink' || this.state === 'fly') && !this.ctx.skills.dashing;
+    const sprint = input.isHeld('sprint') && moving && !this.guarding && this.state === 'free', flying = this.state === 'fly';
     const drift = !stunned && this.attack !== null && this.attack.def.id.startsWith('combo');
-    const max = drift ? PLAYER.run * CANCEL.attackDrift : !free ? 0 : this.guarding || this.state === 'drink' ? PLAYER.walk : sprint ? PLAYER.sprint : PLAYER.run;
-    const k = this.grounded ? PLAYER.accel : PLAYER.airAccel;
-    this.velocity.x = damp(this.velocity.x, this.wish.x * max, k, dt);
-    this.velocity.y = damp(this.velocity.y, this.wish.y * max, k, dt);
+    const max = drift ? PLAYER.run * CANCEL.attackDrift : !free ? 0 : flying ? (input.isHeld('sprint') ? ART.fly.boost : ART.fly.speed) : this.guarding || this.state === 'drink' ? PLAYER.walk : sprint ? PLAYER.sprint : PLAYER.run;
+    const k = flying ? 3.2 : this.grounded ? PLAYER.accel : PLAYER.airAccel;
+    const pace = max * (1 + this.mods.move) * (this.ctx.duel?.pace ?? 1);
+    this.velocity.x = damp(this.velocity.x, this.wish.x * pace, k, dt);
+    this.velocity.y = damp(this.velocity.y, this.wish.y * pace, k, dt);
     const speed = this.velocity.length();
     if (speed > 0.02) this.moveBy(this.velocity.x * dt, this.velocity.y * dt);
     if (free) {
       if (lockTarget?.alive && !sprint) this.turnTo(this.yawTo(lockTarget.pos), PLAYER.turn, dt);
-      else if (moving) this.turnTo(wishYaw, PLAYER.turn, dt);
+      else if (moving) this.turnTo(wishYaw, flying ? 5 : PLAYER.turn, dt);
     }
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw), n = speed || 1;
     this.loco.speed = speed;
@@ -354,10 +498,19 @@ export class Player extends Actor {
     if (best) this.yaw = this.yawTo(best.pos);
   }
   /** Kết thúc ngay việc đang làm (đòn đánh, thu chiêu, uống, né) để nhường cho thao tác mới. */
-  private endAction(): void {
-    if (this.attack || this.state !== 'free') { this.cancelAttack(); this.rig.setGlow(0); }
+  private endAction(blend = 0.1): void {
+    this.land();
+    if (this.attack || this.state !== 'free') { this.attack = null; this.rig.stop(blend); this.rig.setGlow(0); }
     this.state = 'free';
     this.armor = false;
+  }
+  /** Thần thông: đang bay thì thi triển ngay trên kiếm, ngược lại dừng việc đang làm để vận công. */
+  private castArt(id: (typeof INSTANT)[number]): void {
+    const { skills } = this.ctx;
+    if (!skills.unlocked(id) || skills.cooldowns[id] > 0) { skills.art(id); return; }
+    if (this.state !== 'fly') this.endAction();
+    skills.clearQueue();
+    skills.art(id);
   }
   private jump(moving: boolean): void {
     // Giữ đà chạy khi bật lên giữa đòn đánh
@@ -389,6 +542,27 @@ export class Player extends Actor {
     this.dodgeMoved = want;
     this.moveBy(Math.sin(this.dodgeYaw) * d, Math.cos(this.dodgeYaw) * d);
   }
+  private startLevitate(): void {
+    this.cancelAttack();
+    this.ctx.skills.clearQueue();
+    this.state = 'levitate';
+    this.zenT = 0;
+    this.zenFull = this.hp >= this.maxHp && this.mp >= this.maxMp;
+    this.velocity.set(0, 0);
+    this.rig.playFor('levitate', 2.2, true, 0.25);
+    this.ctx.vfx.ring(this.pos.x, this.pos.y, this.pos.z, 1.8, JADE, 0.8);
+    this.ctx.sound('upgrade', undefined, 0.45);
+  }
+  private tickLevitate(dt: number): void {
+    const before = this.zenT;
+    this.zenT += dt;
+    const k = clamp01(this.zenT / MEDITATE.warmup) * (this.loco.combat ? MEDITATE.combat : 1);
+    this.hp = Math.min(this.maxHp, this.hp + this.maxHp * MEDITATE.hp * k * dt);
+    this.gainMp(this.maxMp * MEDITATE.mp * k * dt);
+    if (Math.floor(before / 0.14) !== Math.floor(this.zenT / 0.14)) this.ctx.vfx.aura(this.pos, this.hp < this.maxHp ? HEAL : JADE, 3, 1.3, true);
+    if (Math.floor(before / 1.3) !== Math.floor(this.zenT / 1.3)) this.ctx.vfx.ring(this.pos.x, this.pos.y, this.pos.z, 1.5, JADE, 1.1);
+    if (!this.zenFull && this.hp >= this.maxHp && this.mp >= this.maxMp) { this.zenFull = true; this.ctx.events.emit('notice', { text: 'Khí huyết sung mãn', tone: 'gold' }); this.ctx.sound('pickup'); }
+  }
   private startDrink(): void {
     if (this.potions <= 0) { this.ctx.events.emit('notice', { text: 'Hồ lô linh tửu đã cạn', tone: 'warn' }); this.ctx.sound('deny'); return; }
     if (this.hp >= this.maxHp) return;
@@ -409,4 +583,5 @@ export class Player extends Actor {
     this.ctx.events.emit('skill', { id: 'execute', name: 'Phá Thế', element: this.element });
   }
 }
+const REBORN = new THREE.Color(1.5, 1.15, 0.5), BOARD_TIP = new THREE.Vector3(), BOARD_POS = new THREE.Vector3();
 const HEAL = new THREE.Color(0.35, 1, 0.5), DUST2 = new THREE.Color(0.38, 0.35, 0.29);

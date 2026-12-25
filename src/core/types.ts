@@ -5,9 +5,12 @@ export type Team = 'player' | 'enemy';
 /** normal: đỡ/gạt được · heavy: phá giáp, đỡ thường rất đắt · danger: không thể đỡ hay gạt, chỉ né. */
 export type AttackKind = 'normal' | 'heavy' | 'danger';
 export type AreaId = 'bamboo' | 'temple' | 'huashan';
-export type SkillId = 'combo' | 'wave' | 'dash' | 'swords';
+export type SkillId = 'combo' | 'wave' | 'dash' | 'swords' | ArtId;
+/** Thần thông tu tiên: phù lục, dẫn lôi, kiếm trận, phi hành, pháp tướng, đại thủ ấn, kiếm vực. */
+export type ArtId = 'talisman' | 'thunder' | 'array' | 'fly' | 'dharma' | 'palm' | 'domain';
 /** Biến chiêu: hướng di chuyển + phím, hoặc nối sau đòn khác. */
-export type MoveId = 'waveFwd' | 'waveBack' | 'waveSide' | 'dashBack' | 'comboWave' | 'airStrike' | 'dodgeStrike';
+export type MoveId = 'waveFwd' | 'waveBack' | 'waveSide' | 'dashBack' | 'comboWave' | 'airStrike' | 'dodgeStrike'
+  | 'swordShield' | 'swordLance' | 'airWave' | 'dodgeWave' | 'comboThunder';
 export type UpgradeId = 'congLuc' | 'noiLuc' | 'hoiKhi' | 'thePhach';
 export type EnemyKind = 'bandit' | 'archer' | 'assassin' | 'ironPalm' | 'bloodSwordLord' | 'bloodClone';
 export type HitOutcome = 'hit' | 'block' | 'parry' | 'evade' | 'guardBreak' | 'immune';
@@ -15,9 +18,9 @@ export type MusicMode = 'silent' | 'title' | 'explore' | 'combat' | 'boss' | 'bo
 
 export type ClipName =
   | 'slash1' | 'slash2' | 'slash3' | 'waveCast' | 'dash' | 'dodge' | 'summon' | 'execute'
-  | 'parry' | 'hurt' | 'broken' | 'death' | 'drink' | 'meditate' | 'roar'
+  | 'parry' | 'hurt' | 'broken' | 'death' | 'drink' | 'meditate' | 'levitate' | 'roar'
   | 'chop' | 'sweep' | 'thrust' | 'bowShot' | 'stab' | 'doubleStab'
-  | 'backflip' | 'plunge' | 'retreat'
+  | 'backflip' | 'plunge' | 'retreat' | 'seal' | 'ride' | 'skyPalm'
   | 'palmLeft' | 'palmRight' | 'slam' | 'leapSlam' | 'spin';
 
 export interface ProjectileSpec {

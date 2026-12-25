@@ -9,7 +9,7 @@ if (gameEl && uiEl) {
   };
   try {
     let loaded = true;
-    await loadCharacterModels().catch((e: unknown) => { loaded = false; fail('Không tải được nhân vật. Hãy kiểm tra mạng rồi tải lại trang.', e); });
+    await loadCharacterModels((k) => { const w = document.getElementById('wait'); if (w) w.textContent = `Đang tải nhân vật… ${Math.round(k * 100)}%`; }).catch((e: unknown) => { loaded = false; fail('Không tải được nhân vật. Hãy kiểm tra mạng rồi tải lại trang.', e); });
     if (loaded) {
       document.getElementById('wait')?.remove();
       const game = new Game(gameEl, uiEl);

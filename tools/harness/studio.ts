@@ -30,7 +30,7 @@ let rigs: CharacterRig[] = [];
 
 const api = {
   ready: false,
-  load: (ids?: ModelId[]) => loadCharacterModels(ids),
+  load: (ids?: ModelId[]) => loadCharacterModels(undefined, ids),
   model: characterModel, defaultAvatar, randomAvatar,
   clear(): void { for (const x of rigs) x.dispose(); rigs = []; },
   add(style: RigStyle, x = 0, yaw = 0): number {
@@ -47,7 +47,7 @@ const api = {
     if (clip) { g.play(clip, 1, 1, 1.0001, 0.001); g.update(u, m); g.update(0, m); } else for (let k = 0; k < time * 60; k++) g.update(1 / 60, m);
     g.updateMatrices();
     for (const c of g.cloths) c.reset();
-    for (let k = 0; k < 50; k++) g.updateCloth(1 / 60, g.root.position.x, 0, 0);
+    for (let k = 0; k < 50; k++) g.updateCloth(1 / 60, 0);
   },
   shot(px: number, py: number, pz: number, tx: number, ty: number, tz: number, fov = 30): void {
     cam.fov = fov; cam.position.set(px, py, pz); cam.lookAt(tx, ty, tz); cam.updateProjectionMatrix();
@@ -56,5 +56,14 @@ const api = {
   tris: () => { r.render(scene, cam); return { tris: r.info.render.triangles, calls: r.info.render.calls }; },
   rigs: () => rigs,
 };
+/** Chụp chính diện khuôn mặt vào canvas 2D để bộ dò soi. */
+export function portrait(a: Avatar, size = 640, yaw = 0): HTMLCanvasElement {
+  api.clear(); api.hero({ ...a, hat: false, glasses: false }, 0, yaw); api.pose(0, null, 1, 0, 0.1);
+  const m = characterModel(a.sex === 'f' ? 'hero_f' : 'hero_m'), y = m.headY;
+  cam.aspect = 1; r.setPixelRatio(1); r.setSize(size, size, false);
+  api.shot(0, y, 1.3, 0, y - 0.02, 0, 18);
+  const c = document.createElement('canvas'); c.width = c.height = size; c.getContext('2d')?.drawImage(r.domElement, 0, 0, size, size);
+  return c;
+}
 (window as unknown as { studio: typeof api }).studio = api;
 api.ready = true;

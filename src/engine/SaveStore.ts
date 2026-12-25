@@ -1,9 +1,11 @@
-import { REALMS, SKILL_IDS, UPGRADES, UPGRADE_IDS } from '../core/balance';
+import { TOUCH } from './device';
+import { REALMS, SKILLS, SKILL_IDS, UPGRADES, UPGRADE_IDS } from '../core/balance';
+import { newBuild, parseBuild, type Build } from '../core/build';
 import { defaultAvatar, parseAvatar, type Avatar } from '../entities/Avatar';
 import type { AreaId, SkillId, UpgradeId } from '../core/types';
 
-export interface Settings { master: number; music: number; sfx: number; sensitivity: number; quality: 'low' | 'medium' | 'high' }
-export interface Progress {
+export interface Settings { master: number; music: number; sfx: number; sensitivity: number; quality: 'low' | 'medium' | 'high'; /** Người chơi đã tự chọn mức đồ họa. */ picked?: boolean }
+export interface Progress extends Build {
   version: 1;
   area: AreaId;
   stones: number;
@@ -17,6 +19,8 @@ export interface Progress {
   parries: number;
   deaths: number;
   playTime: number;
+  /** Số lần đã phá đảo rồi hành tẩu lại. Bản lưu cũ không có thì là 0. */
+  cycle: number;
   /** Diện mạo người chơi. Bản lưu cũ không có thì dùng mặc định. */
   avatar: Avatar;
 }
@@ -26,11 +30,11 @@ const SAVE_KEY = 'than-kiem-luc.save';
 const SETTINGS_KEY = 'than-kiem-luc.settings';
 const AREAS: AreaId[] = ['bamboo', 'temple', 'huashan'];
 
-export const defaultSettings = (): Settings => ({ master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, quality: 'high' });
+export const defaultSettings = (): Settings => ({ master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, quality: TOUCH ? 'medium' : 'high' });
 export const newProgress = (): Progress => ({
   version: 1, area: 'bamboo', stones: 0, realm: 0,
   upgrades: { congLuc: 0, noiLuc: 0, hoiKhi: 0, thePhach: 0 },
-  skills: ['combo'], cleared: [], finished: false, kills: 0, parries: 0, deaths: 0, playTime: 0, avatar: defaultAvatar(),
+  skills: ['combo'], cleared: [], finished: false, kills: 0, parries: 0, deaths: 0, playTime: 0, cycle: 0, avatar: defaultAvatar(), ...newBuild(),
 });
 
 const int = (v: unknown, lo: number, hi: number): number | null =>
@@ -51,13 +55,17 @@ export function parseProgress(raw: string | null): Progress | null {
     const ups = (d.upgrades ?? {}) as Record<string, unknown>;
     for (const id of UPGRADE_IDS) p.upgrades[id] = int(ups[id], 0, UPGRADES[id].max) ?? 0;
     if (Array.isArray(d.skills)) p.skills = SKILL_IDS.filter((s) => s === 'combo' || (d.skills as unknown[]).includes(s));
+    // Thần thông tặng kèm cảnh giới: bản lưu cũ đã đủ cảnh giới thì có luôn
+    for (const s of SKILL_IDS) if (SKILLS[s].cost === 0 && SKILLS[s].realm <= p.realm && !p.skills.includes(s)) p.skills.push(s);
     if (Array.isArray(d.cleared)) p.cleared = d.cleared.filter((c): c is string => typeof c === 'string');
     p.finished = d.finished === true;
     p.kills = int(d.kills, 0, 1e9) ?? 0;
     p.parries = int(d.parries, 0, 1e9) ?? 0;
     p.deaths = int(d.deaths, 0, 1e9) ?? 0;
     p.playTime = typeof d.playTime === 'number' && Number.isFinite(d.playTime) ? Math.max(0, d.playTime) : 0;
+    p.cycle = int(d.cycle, 0, 99) ?? 0;
     p.avatar = parseAvatar(d.avatar);
+    Object.assign(p, parseBuild(d, p.realm));
     return p;
   } catch {
     return null;
@@ -81,6 +89,9 @@ export class SaveStore {
         if (typeof v === 'number' && v >= 0 && v <= 1) s[k] = v;
       }
       if (typeof d.sensitivity === 'number' && d.sensitivity >= 0.2 && d.sensitivity <= 3) s.sensitivity = d.sensitivity;
+      if (d.picked === true) s.picked = true;
+      // Bản cũ luôn ghi sẵn mức Cao dù chưa ai chọn, nên trên điện thoại chỉ tin khi người chơi đã tự chọn
+      if (TOUCH && !s.picked) return s;
       if (d.quality === 'low' || d.quality === 'medium' || d.quality === 'high') s.quality = d.quality;
     } catch { /* cài đặt hỏng: dùng mặc định */ }
     return s;

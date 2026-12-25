@@ -1,0 +1,15 @@
+{
+  "name": "Thần Kiếm Lục",
+  "short_name": "Thần Kiếm Lục",
+  "description": "Game hành động nhập vai kiếm hiệp 3D",
+  "lang": "vi",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0c0a08",
+  "theme_color": "#0c0a08",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

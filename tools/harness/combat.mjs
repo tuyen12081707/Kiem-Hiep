@@ -1,44 +1,9 @@
 /** Biến chiêu và hủy chiêu: bấm phím thật qua DOM, bước mô phỏng từng tick 1/60 giây nên kết quả không phụ thuộc máy nhanh hay chậm. */
-import { open, OUT, report, SAVE, state } from './browser.mjs';
+import { arena } from './arena.mjs';
+import { open, report, SAVE } from './browser.mjs';
 
 const r = report('đấu'), { browser, page, logs } = await open({ save: SAVE });
-await state(page, 'title');
-await page.click('text=Tiếp Tục');
-await state(page, 'playing');
-await page.waitForTimeout(6500); // đợi biển tên khu vực tan để ảnh chụp thấy rõ chiêu
-await page.evaluate(() => {
-  const g = __game, E = g.engine, cv = E.renderer.domElement;
-  E.tick = (now) => { E.last = now; E.render(1 / 60); };
-  const kd = (c) => (c === 'LMB' ? cv.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })) : window.dispatchEvent(new KeyboardEvent('keydown', { code: c, bubbles: true })));
-  const ku = (c) => (c === 'LMB' ? window.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true })) : window.dispatchEvent(new KeyboardEvent('keyup', { code: c, bubbles: true })));
-  const step = (n = 1) => { for (let i = 0; i < n; i++) { E.advance(1 / 60); g.frame(1 / 60, 1); } };
-  const until = (f, max = 120) => { for (let i = 0; i < max; i++) { if (f()) return i; step(); } return -1; };
-  const tap = (c) => { kd(c); ku(c); };
-  const used = [];
-  g.events.on('skill', (s) => used.push(s.name));
-  const HELD = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
-  /** Dựng lại sân tập: người chơi giữa đường, bù nhìn cách `dist` mét phía trước. */
-  const reset = (dist = 3, n = 1) => {
-    HELD.forEach(ku);
-    for (const e of [...g.enemies]) { e.clearWarnings(); e.dispose(); }
-    g.enemies.length = 0;
-    g.projectiles.clear(); g.skills.reset(); g.input.clear();
-    const p = g.player, x = 0, z = -30;
-    p.cancelAttack(); p.state = 'free'; p.stateT = 0; p.invuln = 0; p.dodgeCd = 0; p.vy = 0; p.sinceDodge = 9;
-    p.velocity.set(0, 0);
-    p.place(x, z, 0);
-    p.hp = p.maxHp; p.mp = p.maxMp;
-    g.cam.snap(p.pos.x, p.pos.y, p.pos.z, 0);
-    const foes = [];
-    for (let i = 0; i < n; i++) { const e = g.spawnEnemy('ironPalm', x + (i - (n - 1) / 2) * 1.8, z + dist); e.place(x + (i - (n - 1) / 2) * 1.8, z + dist, Math.PI); e.alerted = true; e.update = () => {}; foes.push(e); }
-    step(30);
-    p.mp = p.maxMp;
-    used.length = 0;
-    return foes;
-  };
-  window.T = { g, kd, ku, tap, step, until, reset, used };
-});
-const shot = async (name) => { await page.waitForTimeout(60); await page.screenshot({ path: `${OUT}/${name}.png` }); };
+const shot = await arena(page);
 
 // ── Biến chiêu ──
 const MOVES = [
@@ -49,6 +14,11 @@ const MOVES = [
   ['comboWave', 'Khai Thiên Trảm', 4, [], ['LMB', 'LMB', 'KeyQ'], 26, 60],
   ['airStrike', 'Lạc Nhạn Kích', 2.4, [], ['Space', '+14', 'LMB'], 22, 60],
   ['dodgeStrike', 'Hồi Mã Thương', 2.6, ['KeyD'], ['ShiftLeft', '+13', 'LMB'], 10, 40],
+  ['swordShield', 'Kiếm Liên Hộ Thân', 1.9, ['KeyS'], ['KeyR'], 40, 60],
+  ['swordLance', 'Nhất Kiếm Khai Sơn', 5, ['KeyD'], ['KeyR'], 34, 60],
+  ['airWave', 'Thiên Ngoại Phi Tiên', 5, [], ['Space', '+12', 'KeyQ'], 22, 70],
+  ['dodgeWave', 'Ảnh Kiếm Truy Hồn', 5, ['KeyD'], ['ShiftLeft', '+10', 'KeyQ'], 18, 50],
+  ['comboThunder', 'Lôi Đình Trảm', 3, [], ['LMB', 'LMB', 'KeyZ'], 24, 60],
 ];
 const seen = {};
 for (const [id, name, dist, hold, keys, peak, rest] of MOVES) {
@@ -59,7 +29,7 @@ for (const [id, name, dist, hold, keys, peak, rest] of MOVES) {
     for (const k of keys) {
       if (k[0] === '+') { T.step(Number(k.slice(1))); continue; }
       T.tap(k);
-      if (k === 'LMB' && id === 'comboWave') { T.step(3); T.until(() => p.attack?.phase === 'recovery', 60); } else T.step(1);
+      if (k === 'LMB' && id.startsWith('combo')) { T.step(3); T.until(() => p.attack?.phase === 'recovery', 60); } else T.step(1);
     }
     hold.forEach(T.ku);
     T.step(peak);
@@ -75,7 +45,7 @@ for (const [id, name, dist, hold, keys, peak, rest] of MOVES) {
   r.check(a.last === id && b.used.includes(name) && b.dmg > 0 && !b.busy && b.ground, name, `sát thương ${b.dmg}, dời ${b.moved}m dọc, ${b.side}m ngang${a.last !== id ? `, ra nhầm ${a.last}` : ''}${b.busy ? ', KẸT động tác' : ''}`);
   if (id === 'waveBack' || id === 'dashBack') r.check(b.moved < -3, `${name} lùi khỏi địch`, `${b.moved}m`);
 }
-r.check(new Set(Object.values(seen)).size >= 6, 'mỗi chiêu một mức sát thương', JSON.stringify(seen));
+r.check(new Set(Object.values(seen)).size >= 10, 'mỗi chiêu một mức sát thương', JSON.stringify(seen));
 const plain = await page.evaluate(() => { T.reset(5); T.tap('KeyQ'); T.step(40); const n = [...T.used]; T.reset(5); T.kd('KeyS'); T.tap('KeyQ'); T.step(80); T.tap('KeyQ'); T.step(50); T.ku('KeyS'); return { n, again: [...T.used] }; });
 r.check(plain.n[0] === 'Kiếm Khí Tung Hoành', 'Q đứng yên vẫn là chiêu gốc');
 r.check(plain.again[1] === 'Kiếm Khí Tung Hoành', 'biến chiêu đang hồi thì ra chiêu gốc', plain.again.join(' → '));
@@ -117,5 +87,22 @@ r.check(cancel.whiff >= 0 && cancel.whiff <= 14, 'chém hụt vẫn nhảy đư�
 r.check(cancel.run >= 0 && cancel.run <= 9, 'giữ phím chạy thì cắt thu chiêu', `${cancel.run} tick`);
 r.check(cancel.alive >= 1, 'nhảy hủy không làm đứt chuỗi');
 r.check(cancel.cast >= 0 && cancel.cast <= 4, 'phóng kiếm khí xong nhảy được ngay', `${cancel.cast} tick`);
+
+// ── Thiền ──
+const zen = await page.evaluate(() => {
+  const p = T.g.player, start = (n) => { T.reset(9, n); p.hp = p.maxHp * 0.3; p.mp = 0; T.tap('KeyT'); T.step(1); };
+  start(0); const on = p.state; T.step(180); const lift = p.liftY, hp = p.hp / p.maxHp, mp = p.mp / p.maxMp;
+  const exits = {};
+  for (const [label, key, ok] of [['nhảy', 'Space', () => p.vy > 1], ['né', 'ShiftLeft', () => p.state === 'dodge'], ['đỡ', 'KeyV', () => p.guarding], ['chém', 'LMB', () => !!p.attack], ['chạy', 'KeyW', () => p.state === 'free' && p.velocity.length() > 1], ['T', 'KeyT', () => p.state === 'free']]) { start(0); T.step(60); T.kd(key); exits[label] = T.until(ok, 30); T.ku(key); }
+  start(1); T.step(180); const fight = p.hp / p.maxHp;
+  start(0); T.step(60); p.onHurt(p.pos, 5, false); const hit = p.state;
+  start(0); T.step(1100); const full = p.hp === p.maxHp && p.mp === p.maxMp;
+  T.reset(9, 0); p.hp = p.maxHp * 0.4; T.tap('KeyT'); T.step(150);
+  return { on, lift, hp, mp, exits, fight, hit, full };
+});
+await shot('thien');
+r.check(zen.on === 'levitate' && zen.lift > 0.8 && zen.hp > 0.45 && zen.mp > 0.35 && zen.full, 'thiền bay lên, hồi máu và nội lực tới đầy', JSON.stringify({ bay: +zen.lift.toFixed(2), mau: +zen.hp.toFixed(2), noiLuc: +zen.mp.toFixed(2) }));
+r.check(Object.values(zen.exits).every((t) => t >= 0 && t <= 6), 'thoát thiền ngay khi thao tác', JSON.stringify(zen.exits));
+r.check(zen.hit === 'free' && zen.fight < zen.hp - 0.08, 'trúng đòn là thoát thiền, giữa trận hồi chậm hơn', `giữa trận ${zen.fight.toFixed(2)}, ngoài trận ${zen.hp.toFixed(2)}`);
 r.end(logs);
 await browser.close();

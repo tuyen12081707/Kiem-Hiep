@@ -1,8 +1,9 @@
+import { nameKeys } from '../src/engine/device';
 import { describe, expect, it } from 'vitest';
 import { MOVE, MOVE_ATTACKS, MOVE_IDS, MOVES, SKILLS } from '../src/core/balance';
 import { canCancelAttack, pickMove, type MoveInput } from '../src/combat/formulas';
 import { newProgress, parseProgress } from '../src/engine/SaveStore';
-import { defaultAvatar, FACE_KEYS, parseAvatar, randomAvatar } from '../src/entities/Avatar';
+import { defaultAvatar, FACE_KEYS, parseAvatar, PRESETS, randomAvatar } from '../src/entities/Avatar';
 import { CLIPS } from '../src/entities/clips';
 import { makeRng } from '../src/core/math';
 
@@ -27,6 +28,17 @@ describe('biến chiêu', () => {
     expect(pickMove({ ...q, key: 'attack', dodging: true })).toBe('dodgeStrike');
     expect(pickMove({ ...q, key: 'attack' })).toBeNull();
   });
+  it('vạn kiếm, dẫn lôi và kiếm khí trên không', () => {
+    const r: MoveInput = { ...q, key: 'swords' };
+    expect(pickMove(r)).toBeNull();
+    expect(pickMove({ ...r, forward: 1 })).toBeNull();
+    expect(pickMove({ ...r, forward: -1 })).toBe('swordShield');
+    expect(pickMove({ ...r, side: 1 })).toBe('swordLance');
+    expect(pickMove({ ...q, airborne: true })).toBe('airWave');
+    expect(pickMove({ ...q, dodging: true })).toBe('dodgeWave');
+    expect(pickMove({ ...q, key: 'thunder' })).toBeNull();
+    expect(pickMove({ ...q, key: 'thunder', comboHits: MOVE.comboNeed })).toBe('comboThunder');
+  });
   it('khai báo đầy đủ, tham chiếu hợp lệ', () => {
     for (const id of MOVE_IDS) { expect(MOVES[id].id).toBe(id); expect(SKILLS[MOVES[id].skill]).toBeDefined(); expect(MOVES[id].cooldown).toBeGreaterThan(0); }
     for (const a of Object.values(MOVE_ATTACKS)) expect(CLIPS[a.clip]).toBeDefined();
@@ -50,10 +62,32 @@ describe('dung mạo', () => {
     }
   });
   it('bản lưu cũ không có dung mạo vẫn mở, giữ nguyên tiến trình', () => {
+    const { glasses: _g, ...before } = defaultAvatar();
+    expect(parseAvatar(before)).toEqual(defaultAvatar());
+    for (const p of PRESETS) expect(parseAvatar(JSON.parse(JSON.stringify(p.avatar))), p.name).toEqual(p.avatar);
     const { avatar: _, ...old } = { ...newProgress(), stones: 77, realm: 2 };
     const p = parseProgress(JSON.stringify(old));
     expect(p?.stones).toBe(77);
     expect(p?.realm).toBe(2);
     expect(p?.avatar).toEqual(defaultAvatar());
+    expect(p?.cycle).toBe(0);
+    // Đã Kết Đan từ trước thì được tặng luôn phi kiếm, nhưng chưa có Pháp Tướng
+    expect(p?.skills).toContain('fly');
+    expect(p?.skills).not.toContain('dharma');
+  });
+});
+
+describe('điều khiển cảm ứng', () => {
+  const base = { airborne: false, dodging: false, comboHits: 0 };
+  it('cần gạt lệch nhẹ vẫn ra đúng biến chiêu theo trục mạnh hơn', () => {
+    expect(pickMove({ ...base, key: 'wave', forward: -0.97, side: 0.24 })).toBe('waveBack');
+    expect(pickMove({ ...base, key: 'wave', forward: -0.2, side: 0.98 })).toBe('waveSide');
+    expect(pickMove({ ...base, key: 'swords', forward: 0.15, side: -0.99 })).toBe('swordLance');
+    expect(pickMove({ ...base, key: 'dash', forward: -0.3, side: 0.95 })).toBeNull();
+  });
+  it('đổi tên phím không làm hỏng chữ có dấu', () => {
+    expect(nameKeys('Né, Chuột trái')).toBe('Né, Chém');
+    expect(nameKeys('Trái / Phải + Q')).toBe('Trái / Phải + Kiếm khí');
+    expect(nameKeys('Nửa phải')).toBe('Nửa phải');
   });
 });

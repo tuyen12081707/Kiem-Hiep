@@ -19,7 +19,7 @@ export interface LightingPreset {
   fogColor: number; fogDensity: number; fogShape: [number, number, number, number]; sunGlow: number; wind: number;
 }
 export interface Area {
-  id: AreaId | 'title';
+  id: AreaId | 'title' | 'stage';
   name: string;
   subtitle: string;
   group: THREE.Group;

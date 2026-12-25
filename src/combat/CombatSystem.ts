@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { COMBAT, ELEMENT_INFO, ENEMIES } from '../core/balance';
+import { COMBAT, ELEMENT_INFO } from '../core/balance';
 import type { Element, HitOutcome, StrikeSpec } from '../core/types';
 import type { Actor } from '../entities/Actor';
 import type { Enemy } from '../entities/EnemyFactory';
+import type { RemoteFoe } from '../entities/RemoteFoe';
+import { PK } from '../net/wire';
 import type { GameContext } from '../game/context';
 import { classifyHit, computeDamage, elementMultiplier, sweptBladeHits } from './formulas';
 
@@ -23,6 +25,8 @@ export class CombatSystem {
   }
   private sweep(a: Actor): void {
     const atk = a.attack;
+    // Đòn của người chơi khác chỉ để nhìn, sát thương thật đi qua Duel.receive
+    if (a.remote) return;
     if (!atk || atk.phase !== 'active' || atk.def.damage <= 0 || !a.alive) return;
     if (atk.def.aoe) {
       if (!atk.fired) { atk.fired = true; this.areaAttack(a, atk.def.aoe.radius, atk.def.aoe.forward); }
@@ -40,7 +44,7 @@ export class CombatSystem {
         atk.hit.add(f);
         this.point.set((s.t1.x + f.pos.x) / 2, Math.min(y1, Math.max(y0, (s.t1.y + s.b1.y) / 2)), (s.t1.z + f.pos.z) / 2);
         if (atk.def.id === 'execute') this.execute(f as Enemy, this.point);
-        else this.strike(a, f, { ...atk.def, ranged: false }, atk.def.damage, this.point);
+        else if (this.strike(a, f, { ...atk.def, ranged: false }, atk.def.damage, this.point) === 'hit' && a === this.ctx.player) this.ctx.skills.arts.onMeleeHit(f);
         break;
       }
     }
@@ -63,13 +67,17 @@ export class CombatSystem {
   blast(src: Actor, x: number, z: number, radius: number, spec: StrikeSpec, mul: number): void {
     const y = this.ctx.collision.heightAt(x, z);
     for (const f of [...this.foes(src)]) {
-      if (!f.alive || Math.hypot(f.pos.x - x, f.pos.z - z) > radius + f.radius || f.pos.y - y > 1.5) continue;
+      if (!f.alive || Math.hypot(f.pos.x - x, f.pos.z - z) > radius + f.radius || f.pos.y + (f.team === 'player' ? f.liftY : 0) - y > 1.5) continue;
       this.strike(src, f, spec, mul, f.center(this.point));
     }
   }
 
   strike(src: Actor, tgt: Actor, spec: StrikeSpec, mul: number, point: THREE.Vector3, element: Element = src.element): HitOutcome {
     if (!tgt.alive) return 'immune';
+    const { duel } = this.ctx;
+    // Tỷ thí: đòn của người khác chỉ tính khi chính họ gửi tới, đòn của mình thì gửi sang máy họ
+    if (src.remote && !duel?.applying) return 'evade';
+    if (tgt.remote) return duel && src === this.ctx.player ? duel.attack(tgt as RemoteFoe, spec, mul, point, element) : 'immune';
     const { vfx, engine, cam, events, player } = this.ctx;
     const g = tgt.guardInfo(src.pos);
     const outcome = classifyHit({ ...g, kind: spec.kind });
@@ -95,7 +103,8 @@ export class CombatSystem {
       events.emit('damage', { pos: point.clone(), amount: 0, multiplier: 1, toPlayer: true, outcome, critical: false });
       return outcome;
     }
-    const base = computeDamage({ attack: src.attackPower, multiplier: mul, attackerElement: element, defenderElement: tgt.element, defenderBroken: tgt.brokenT > 0 });
+    const edge = src === player ? player.strikeBonus(element) : null;
+    const base = Math.round((edge?.mul ?? 1) * computeDamage({ attack: src.attackPower, multiplier: mul, attackerElement: element, defenderElement: tgt.element, defenderBroken: tgt.brokenT > 0 }));
     const em = elementMultiplier(element, tgt.element);
     if (outcome === 'block') {
       const heavy = spec.kind === 'heavy';
@@ -106,8 +115,8 @@ export class CombatSystem {
       engine.hitStop(0.035);
       cam.shake(heavy ? 0.4 : 0.16);
       this.shove(src, tgt, spec.knockback * 0.7);
-      this.damage(tgt, chip, src);
-      events.emit('damage', { pos: point.clone(), amount: chip, multiplier: em, toPlayer: tgt === player, outcome, critical: false });
+      const taken = this.damage(tgt, chip, src);
+      events.emit('damage', { pos: point.clone(), amount: tgt === player ? taken : chip, multiplier: em, toPlayer: tgt === player, outcome, critical: false });
       if (tgt.alive && tgt.addPosture(spec.posture * (heavy ? COMBAT.heavyBlockPosture : 1))) {
         this.ctx.sound('guardBreak', point);
         cam.shake(0.5);
@@ -122,15 +131,25 @@ export class CombatSystem {
     vfx.impact(point, tgt === player ? BLOOD : elemColor, heavy ? 1.8 : 1.15, engine.camera, 0.17);
     if (heavy) vfx.flashLight(point.x, point.y, point.z, elemColor, 26);
     this.ctx.sound(heavy ? 'hitHeavy' : 'hit', point);
-    tgt.rig.flash.value.copy(tgt === player ? BLOOD : WHITE).multiplyScalar(tgt === player ? 0.55 : 0.75);
+    tgt.rig.flash.value.copy(tgt === player ? BLOOD : WHITE).multiplyScalar(tgt === player ? 0.4 : 0.1);
     if (involvesPlayer) {
       engine.hitStop(spec.hitStop);
       cam.shake(tgt === player ? (heavy ? 0.62 : 0.42) : heavy ? 0.34 : 0.13);
     }
     if (tgt === player) engine.hurtFlash(heavy ? 0.8 : 0.5);
     this.shove(src, tgt, spec.knockback);
-    this.damage(tgt, base, src);
-    events.emit('damage', { pos: point.clone(), amount: base, multiplier: em, toPlayer: tgt === player, outcome, critical: tgt.brokenT > 0 });
+    const taken = this.damage(tgt, base, src);
+    events.emit('damage', { pos: point.clone(), amount: tgt === player ? taken : base, multiplier: em, toPlayer: tgt === player, outcome, critical: tgt.brokenT > 0 || edge?.crit === true });
+    if (edge && !spec.ranged && player.alive) {
+      if (player.mods.leech) player.hp = Math.min(player.maxHp, player.hp + base * player.mods.leech);
+      if (edge.crit) this.ctx.skills.arts.onCrit();
+    }
+    if (tgt === player && src !== player && src.alive && player.mods.reflect) {
+      const back = Math.max(1, Math.round(base * player.mods.reflect));
+      vfx.sparks(src.center(this.tmp), GOLD, 10, 5, 0.05);
+      if (src.remote) duel?.raw(src as RemoteFoe, 'r', back); else this.damage(src, back, player);
+      events.emit('damage', { pos: src.center(), amount: back, multiplier: 1, toPlayer: false, outcome: 'hit', critical: false });
+    }
     if (tgt.alive) {
       if (src === player) player.gainMp(spec.ranged ? 0 : player.mpOnHit);
       if (tgt.addPosture(spec.posture * (em > 1 ? 1.25 : 1))) tgt.onBroken();
@@ -139,25 +158,30 @@ export class CombatSystem {
     return outcome;
   }
   private shove(src: Actor, tgt: Actor, k: number): void {
-    const mass = tgt.team === 'enemy' && ENEMIES[(tgt as Enemy).kind].boss ? 0.22 : 1;
+    const mass = tgt.team === 'enemy' && (tgt as Enemy).def.boss ? 0.22 : 1;
     this.tmp.set(tgt.pos.x - src.pos.x, 0, tgt.pos.z - src.pos.z);
     if (this.tmp.lengthSq() < 1e-4) this.tmp.set(Math.sin(src.yaw), 0, Math.cos(src.yaw));
     tgt.push.addScaledVector(this.tmp.normalize(), k * mass * 1.5);
   }
-  private damage(tgt: Actor, amount: number, src: Actor): void {
-    tgt.hp = Math.max(0, tgt.hp - tgt.limitDamage(amount));
-    if (tgt.hp > 0) return;
+  /** Sát thương thẳng, không qua đỡ hay né. */
+  hurt(tgt: Actor, amount: number, src: Actor): number { return this.damage(tgt, amount, src); }
+  /** Trả về lượng máu thật sự mất, sau khi hộ thể hoặc giới hạn riêng của từng nhân vật đã chặn bớt. */
+  private damage(tgt: Actor, amount: number, src: Actor): number {
+    const taken = tgt.limitDamage(amount);
+    tgt.hp = Math.max(0, tgt.hp - taken);
+    if (tgt.hp > 0) return Math.max(0, taken);
     tgt.alive = false;
     tgt.attack = null;
     this.shove(src, tgt, 4);
     tgt.onDeath();
+    return taken;
   }
 
   /** Phá Thế: đòn kết liễu lên kẻ địch đã gãy thế. */
   private execute(e: Enemy, point: THREE.Vector3): void {
     const { vfx, engine, cam, events, player } = this.ctx;
-    const boss = ENEMIES[e.kind].boss;
-    const amount = boss ? Math.round(e.maxHp * COMBAT.executeBossFraction + player.attackPower * 2) : Math.max(e.hp, Math.round(player.attackPower * COMBAT.executeDamage));
+    const boss = e.def.boss, far = e.remote ? Math.round(player.attackPower * PK.execute) : 0;
+    const amount = far || (boss ? Math.round(e.maxHp * COMBAT.executeBossFraction + player.attackPower * 2) : Math.max(e.hp, Math.round(player.attackPower * COMBAT.executeDamage)));
     const c = new THREE.Color(ELEMENT_INFO[player.element].color);
     vfx.sparks(point, BLOOD, 46, 9, 0.075);
     vfx.sparks(point, c, 30, 8, 0.06);
@@ -170,6 +194,7 @@ export class CombatSystem {
     cam.shake(0.75);
     cam.kick(-9);
     e.rig.flash.value.setRGB(1.6, 1.4, 1.2);
+    if (far) { this.ctx.duel?.raw(e as RemoteFoe, 'x', far); return; }
     this.damage(e, amount, player);
     events.emit('damage', { pos: point.clone(), amount, multiplier: 1, toPlayer: false, outcome: 'hit', critical: true });
     if (e.alive) e.recoverFromBroken();

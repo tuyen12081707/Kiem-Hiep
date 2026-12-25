@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COMBAT, ENEMIES, LORD_PHASE2, REALMS, SKILLS, SKILL_IDS, upgradeCost } from '../src/core/balance';
+import { COMBAT, ENEMIES, LORD_PHASE2, REALMS, SKILLS, SKILL_IDS, UPGRADE_IDS, upgradeCost } from '../src/core/balance';
+import type { UpgradeId } from '../src/core/types';
 import { classifyHit, computeDamage, elementMultiplier, nextParryWindow, sweptBladeHits } from '../src/combat/formulas';
 import { newProgress, parseProgress, SaveStore } from '../src/engine/SaveStore';
 
@@ -74,4 +75,10 @@ describe('dữ liệu đòn đánh', () => {
     for (const a of [...LORD_PHASE2, ...Object.values(ENEMIES).flatMap((e) => e.attacks)]) if (a.kind === 'danger') expect(a.windup, a.id).toBeGreaterThanOrEqual(0.7);
   });
 });
-export const minimumCostAllSkills = (): number => SKILL_IDS.reduce((s, id) => s + SKILLS[id].cost, 0) + REALMS[1].cost + upgradeCost('noiLuc', 0) + upgradeCost('hoiKhi', 0);
+/** Giá rẻ nhất để học hết chiêu phải mua, gồm cả đột phá và số tầng tu luyện mà cảnh giới đòi hỏi. */
+export const minimumCostAllSkills = (): number => {
+  const realm = Math.max(...SKILL_IDS.filter((id) => SKILLS[id].cost > 0).map((id) => SKILLS[id].realm)), lv = Object.fromEntries(UPGRADE_IDS.map((id) => [id, 0])) as Record<UpgradeId, number>;
+  let sum = SKILL_IDS.reduce((s, id) => s + SKILLS[id].cost, 0) + REALMS.slice(0, realm + 1).reduce((s, r) => s + r.cost, 0);
+  for (let i = 0; i < REALMS[realm].upgrades; i++) { const id = UPGRADE_IDS.reduce((a, b) => (upgradeCost(b, lv[b]) < upgradeCost(a, lv[a]) ? b : a)); sum += upgradeCost(id, lv[id]++); }
+  return sum;
+};

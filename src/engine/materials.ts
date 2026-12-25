@@ -1,10 +1,26 @@
 import * as THREE from 'three';
+import { TOUCH } from './device';
 
 /**
  * Vật liệu PBR procedural. Mọi bề mặt được tính bằng noise trong shader, không dùng ảnh.
  * Sương mù kiểu volumetric (theo độ cao + noise + tán xạ nắng) được gắn vào mọi vật liệu qua các uniform dùng chung U.
  */
+/** Bảng số ngẫu nhiên lặp 256×256 cho điện thoại: kênh G là kênh R dời đi (37, 239), nên một lần tra được cả hai lát z kề nhau. */
+function noiseTexture(): THREE.DataTexture {
+  const n = 256, v = new Float32Array(n * n), d = new Uint16Array(n * n * 2);
+  let s = 20011;
+  for (let i = 0; i < v.length; i++) { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; v[i] = (s >>> 8) / 16777216; }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = y * n + x; d[i * 2] = THREE.DataUtils.toHalfFloat(v[i]); d[i * 2 + 1] = THREE.DataUtils.toHalfFloat(v[((y + 239) % n) * n + ((x + 37) % n)]); }
+  const t = new THREE.DataTexture(d, n, n, THREE.RGFormat, THREE.HalfFloatType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+/** Mọi shader dùng NOISE_GLSL đều phải có uniform này (U đã gồm sẵn). */
+export const NOISE_UNIFORMS: Record<string, THREE.IUniform> = TOUCH ? { uNoise: { value: noiseTexture() } } : {};
 export const U = {
+  ...NOISE_UNIFORMS,
   uTime: { value: 0 },
   uWind: { value: 1 },
   uFogColor: { value: new THREE.Color(0x9fb4a8) },
@@ -20,13 +36,18 @@ export const U = {
 export const NOISE_GLSL = /* glsl */ `
 float h13(vec3 p){ p=fract(p*.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
 float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-float vn3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+${TOUCH ? `uniform highp sampler2D uNoise;
+// Tra bảng thay cho tám lần băm: GPU điện thoại không gánh nổi vài trăm phép băm mỗi điểm ảnh
+float vn3(vec3 p){ vec3 i=mod(floor(p),256.),f=fract(p); f=f*f*(3.-2.*f); vec2 t=textureLod(uNoise,(mod(i.xy+vec2(37.,239.)*i.z,256.)+f.xy+.5)/256.,0.).xy; return mix(t.x,t.y,f.z); }
+float vn2(vec2 p){ vec2 i=mod(floor(p),256.),f=fract(p); f=f*f*(3.-2.*f); return textureLod(uNoise,(i+f+.5)/256.,0.).x; }
+float fbm3(vec3 p){ return .5*vn3(p)+.25*vn3(p*2.03+vec3(7.1,3.3,5.7))+.125*vn3(p*4.12+vec3(21.5,10.,17.3))+.031; }
+float fbm2(vec2 p){ return .5*vn2(p)+.25*vn2(p*2.03+vec2(7.1,3.3))+.125*vn2(p*4.12+vec2(21.5,10.))+.031; }` : `float vn3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z); }
 float vn2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
 float fbm3(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn3(p); p=p*2.03+vec3(7.1,3.3,5.7); a*=.5; } return s; }
-float fbm2(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn2(p); p=p*2.03+vec2(7.1,3.3); a*=.5; } return s; }
+float fbm2(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn2(p); p=p*2.03+vec2(7.1,3.3); a*=.5; } return s; }`}
 `;
 
 export const FOG_GLSL = /* glsl */ `
@@ -35,7 +56,7 @@ vec3 wuxiaFog(vec3 col, vec3 wp){
   vec3 d=wp-cameraPosition; float dist=length(d); vec3 dir=d/max(dist,1e-4);
   float base=1.-exp(-pow(dist*uFogDensity,1.6));
   float hgt=exp(-max(wp.y-uFogShape.x,0.)*uFogShape.y);
-  float n=fbm2(wp.xz*.055+vec2(uTime*.035,uTime*.02))*1.7;
+  float n=${TOUCH ? '(.62*vn2(wp.xz*.055+vec2(uTime*.035,uTime*.02))+.16)' : 'fbm2(wp.xz*.055+vec2(uTime*.035,uTime*.02))'}*1.7;
   float low=(1.-exp(-dist*.028*uFogShape.z*hgt))*mix(1.,n,uFogShape.w);
   float f=clamp(base+low*(1.-base),0.,1.);
   float sun=pow(max(dot(dir,uSunDir),0.),7.);
@@ -61,12 +82,21 @@ const SURFACES: Record<SurfaceKind, string> = {
   cloth: `float w=sin(vOPos.x*190.)*sin(vOPos.y*190.+vOPos.z*120.)*smoothstep(.8,.2,length(fwidth(vOPos))*190.); float f=fbm3(vOPos*vec3(9.,3.,9.));
     c*=.82+.36*f; h=f*.006; r=clamp(r+.1*f,0.,1.);`,
   // Da: hồng ấm ở rìa để giả tán xạ dưới da
-  skin: `float f=fbm3(vOPos*26.); c*=.965+.07*f; r=clamp(r+.10*(f-.5),.05,1.); float nv0=saturate(dot(normalize(vNormal),normalize(vViewPosition))); c=mix(c*vec3(1.08,.82,.74),c,smoothstep(.0,.62,nv0));`,
-  hair: `float f=vn2(vec2(vUvR.x*170.,vUvR.y*5.)), g=vn2(vec2(vUvR.x*60.+4.,vUvR.y*3.)); c*=.55+.55*f+.45*g; r=clamp(r-.12*f+.1*g,.2,1.); h=(f+g)*.0005;`,
-  eye: `vec2 q=vec2(vUvR.x-.5,.5-vUvR.y)*2.; float d=length(q), a=atan(q.y,q.x); vec3 ir=c*(.5+1.15*smoothstep(.16,.5,d))*(.72+.5*vn2(vec2(a*11.,d*5.)));
-    ir=mix(ir,c*.18,smoothstep(.50,.60,d)); ir=mix(vec3(.006),ir,smoothstep(.20,.25,d)); ir+=c*1.6*smoothstep(.25,-.55,q.y)*smoothstep(.62,.35,d);
-    vec3 sc=vec3(.80,.77,.74)*mix(1.,.72,smoothstep(.6,1.05,d)); c=mix(ir,sc,smoothstep(.585,.64,d)); c*=mix(.42,1.,smoothstep(.62,.1,q.y));
-    c+=1.5*smoothstep(.15,.10,length(q-vec2(-.20,.24)))+.55*smoothstep(.08,.04,length(q-vec2(.22,-.20)));`,
+  // Lỗ chân lông, dầu ở trán và mũi, môi bóng ẩm; vUvR là tọa độ khuôn mặt nhìn thẳng
+  skin: `float f=fbm3(vOPos*26.); c*=.955+.09*f; r=clamp(r+.14*(f-.5),.05,1.);
+    float pf=smoothstep(.9,.25,length(fwidth(vOPos))*1100.), po=vn3(vOPos*1100.); h=po*.00009*pf; c*=1.-.05*pf*smoothstep(.55,.2,po);
+    float fu=(vUvR.x-.5)/.055, fv=1.-vUvR.y; r-=.07*exp(-fu*fu)*smoothstep(.40,.47,fv)+.04*exp(-fu*fu*.12)*smoothstep(.70,.80,fv); r=mix(r,.33,smoothstep(2.5,3.6,c.r/max(c.g,.001))*step(abs(vUvR.x-.5),.12)*step(fv,.44)); r=mix(1.,r,smoothstep(.1,.4,vColor.r)); c*=mix(.25,1.,smoothstep(.1,.4,vColor.r)); float nv0=saturate(dot(normalize(vNormal),normalize(vViewPosition))); c=mix(c*vec3(1.03,.86,.79),c,smoothstep(.0,.62,nv0));`,
+  // Tóc: uv.x < 0 là lớp nền da đầu, > 1.5 là thẻ tóc mỏng, còn lại là lọn đặc. Mỗi sợi dài ngắn khác nhau nên ngọn và viền tơi ra
+  hair: `float card=step(1.5,vUvR.x), capk=step(vUvR.x,-.5), ln=1.-vUvR.y, k=card>.5?ln:ln/.6;
+    float sx=vUvR.x*(card>.5?34.:capk>.5?420.:190.)+(vn2(vec2(floor(vUvR.x)*7.,k*3.))-.5)*card*2., id=floor(sx), fs=abs(fract(sx)-.5)*2., rn=h12(vec2(id,3.7)), aa=fwidth(sx);
+    float far=smoothstep(.35,1.1,aa), f=vn2(vec2(sx*1.7,k*2.5)), g=vn2(vec2(sx*.31+4.,k*2.)); c*=mix(.42+.5*rn+.55*f,.95,far)*(.75+.5*g);
+    float a=1.; if(card>.5){ float e=1.-abs(fract(vUvR.x)-.5)*2.; a=smoothstep(1.,.35,fs)*step(k,.50+.55*rn)*smoothstep(.0,.08+.22*rn,k)*smoothstep(0.,.35,e+rn*.5-.25); float cl=vn2(vec2(vUvR.x*9.,2.)); a=mix(a,.92*smoothstep(1.,.55,k)*smoothstep(.05,.7,e+rn*.3)*smoothstep(.10*cl,.26+.30*cl,k),far); }
+    else if(capk>.5) a=smoothstep(.05,.75,ln+(rn-.5)*.9); else a=mix(step(k,.66+.42*rn)*step(.26*rn*rn,k),smoothstep(1.05,.75,k),far);
+    diffuseColor.a=a; if(a<mix(.42,.10,far*max(card,capk))) discard; r=clamp(r+.12*(rn-.5),.2,1.); h=(1.-fs)*.00012*(1.-far);`,
+  eye: `vec2 q=vec2(vUvR.x-.5,.5-vUvR.y)*2.; float d=length(q), a=atan(q.y,q.x); d*=1.2; vec3 ir=c*.72*(.5+1.15*smoothstep(.16,.5,d))*(.72+.5*vn2(vec2(a*11.,d*5.)));
+    ir=mix(ir,c*.18,smoothstep(.50,.60,d)); ir=mix(vec3(.006),ir,smoothstep(.20,.25,d)); ir+=c*.7*smoothstep(.25,-.55,q.y)*smoothstep(.62,.35,d);
+    vec3 sc=vec3(.66,.60,.56)*mix(1.,.60,smoothstep(.6,1.05,d)); c=mix(ir,sc,smoothstep(.585,.64,d)); c*=mix(.30,1.,smoothstep(.50,.02,q.y));
+    c+=1.1*smoothstep(.095,.055,length(q-vec2(-.16,.17)))+.10*smoothstep(.16,.02,length(q-vec2(.16,-.20)));`,
   metal: `float f=vn3(vOPos*vec3(60.,8.,60.)); c*=.9+.2*f; r=clamp(r+.18*(f-.4),.05,1.); h=f*.0008;`,
   forest: `float f=fbm2(vWPos.xz*.7), g=fbm2(vWPos.xz*3.7+9.), k=vn2(vWPos.xz*21.);
     float path=clamp(vColor.r,0.,1.); path=smoothstep(.25,.75,path+(f-.45)*.7);
@@ -113,7 +143,7 @@ export interface PatchOptions {
   translucent?: number;
 }
 
-function vertexPatch(src: string, wind: WindKind, depthOnly: boolean): string {
+function vertexPatch(src: string, wind: WindKind, depthOnly: boolean, shrink: boolean): string {
   const windCode =
     wind === 'none' ? '' :
     wind === 'leaf' ? 'float wh=wp_.y-aBase.y; wp_.xz+=windBend(aBase.xz,wh,aBase.w); wp_.xyz+=.05*uWind*sin(uTime*3.1+aBase.w*7.+wp_.x*2.+vec3(0.,1.7,3.1)+wh)*uv.y;' :
@@ -128,7 +158,7 @@ function vertexPatch(src: string, wind: WindKind, depthOnly: boolean): string {
     #ifdef USE_INSTANCING
       wp_=instanceMatrix*wp_;
     #endif
-    wp_=modelMatrix*wp_; ${windCode}
+    wp_=modelMatrix*wp_; ${windCode} ${shrink ? '{ vec3 ic_=(modelMatrix*instanceMatrix[3]).xyz-cameraPosition; if(dot(ic_.xz,ic_.xz)<3.2&&(ic_.y<0.||dot(ic_,ic_)<3.2)) wp_=vec4(cameraPosition-vec3(0.,1e3,0.),1.); }' : ''}
     vWPos=wp_.xyz; vOPos=position;
     vec4 mvPosition=viewMatrix*wp_; gl_Position=projectionMatrix*mvPosition;`)
     .replace('#include <worldpos_vertex>', `vec4 worldPosition=wp_; vUvR=uv;
@@ -151,12 +181,14 @@ function applyPatch(mat: THREE.Material, o: PatchOptions, depthOnly: boolean): v
     uFlash: o.flash ?? { value: new THREE.Color(0, 0, 0) },
   };
   mat.userData.own = own;
+  // discard trong shader làm GPU điện thoại mất khả năng bỏ qua điểm ảnh bị che: cây sát camera thì giấu cả cây từ đỉnh
+  const shrink = TOUCH && !!o.nearFade && !depthOnly && (wind === 'culm' || wind === 'leaf');
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, U, own);
-    shader.vertexShader = vertexPatch(shader.vertexShader, wind, depthOnly);
+    shader.vertexShader = vertexPatch(shader.vertexShader, wind, depthOnly, shrink);
     const discard = `
       ${o.dissolve ? `float dn_=vn3(vOPos*vec3(17.,17.,17.)); if(uDissolve>0.001 && mix(h12(gl_FragCoord.xy),dn_,.5)*.98+.01<uDissolve) discard;` : ''}
-      ${o.nearFade && !depthOnly ? `float nf_=smoothstep(uNear*.3,uNear,distance(vWPos,cameraPosition)); if(nf_<.995 && h12(gl_FragCoord.xy)>nf_) discard;` : ''}`;
+      ${o.nearFade && !depthOnly && !shrink ? `float nf_=smoothstep(uNear*.3,uNear,distance(vWPos,cameraPosition)); if(nf_<.995 && h12(gl_FragCoord.xy)>nf_) discard;` : ''}`;
     let f = shader.fragmentShader.replace('#include <common>', `#include <common>
       uniform float uTime; varying vec3 vWPos; varying vec3 vOPos; uniform float uDissolve,uNear;
       ${depthOnly ? '' : 'varying vec3 vWNormal; varying vec2 vUvR; uniform float uMoss,uTile,uRimPower,uTrans; uniform vec3 uRim,uFlash;'}
@@ -172,9 +204,22 @@ function applyPatch(mat: THREE.Material, o: PatchOptions, depthOnly: boolean): v
             float fadeB=1./(1.+dot(vViewPosition,vViewPosition)*.0016);
             vec3 gr=sign(det)*(dFdx(bumpH_)*R1+dFdy(bumpH_)*R2)*fadeB; vec3 nn=abs(det)*normal-gr; float ln=length(nn); if(ln>1e-12) normal=nn/ln; }`}
           float nv_=1.-saturate(dot(normal,normalize(vViewPosition)));
-          totalEmissiveRadiance+=uRim*pow(nv_,uRimPower)+uFlash;
+          totalEmissiveRadiance+=uRim*pow(nv_,uRimPower)${surface === 'skin' ? '*smoothstep(.1,.4,vColor.r)' : ''}+uFlash;
           ${o.translucent ? 'totalEmissiveRadiance+=diffuseColor.rgb*uSunGlow*uTrans*pow(max(dot(normalize(vWPos-cameraPosition),uSunDir),0.),2.);' : ''}
           ${o.dissolve ? 'totalEmissiveRadiance+=vec3(.2,1.,.75)*smoothstep(.12,.0,dn_-uDissolve)*step(.02,uDissolve)*.8;' : ''}`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          ${surface === 'skin' ? `
+          #if NUM_DIR_LIGHTS > 0
+            // Ánh sáng ngấm dưới da: ranh giới sáng tối ửng đỏ thay vì chuyển xám
+            { float nl=dot(normal,directionalLights[0].direction); reflectedLight.directDiffuse+=diffuseColor.rgb*directionalLights[0].color*vec3(.34,.085,.045)*smoothstep(-.45,.05,nl)*(1.-smoothstep(.05,.65,nl))*.20; }
+          #endif` : ''}
+          ${surface === 'hair' ? `
+          #if NUM_DIR_LIGHTS > 0
+            // Vệt sáng chạy ngang theo hướng sợi tóc
+            { vec3 px_=dFdx(-vViewPosition), py_=dFdy(-vViewPosition); vec3 T=px_*dFdy(vUvR.x)-py_*dFdx(vUvR.x); float tl=length(T);
+              if(tl>1e-9){ T/=tl; float sn=vn2(vec2(vUvR.x*150.,vUvR.y*3.)); vec3 H=normalize(directionalLights[0].direction+normalize(vViewPosition)); float th=dot(normalize(T+normal*(sn*.35-.12)),H);
+              reflectedLight.directSpecular+=directionalLights[0].color*vec3(.020,.019,.018)*pow(max(1.-th*th,0.),14.)*(.2+sn*sn*1.6)*smoothstep(-.1,.5,dot(normal,directionalLights[0].direction)); } }
+          #endif` : ''}`)
         .replace('#include <opaque_fragment>', `${fog ? 'outgoingLight=wuxiaFog(outgoingLight,vWPos);' : ''}\n#include <opaque_fragment>`);
     }
     shader.fragmentShader = f;

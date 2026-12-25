@@ -6,11 +6,12 @@ import type { Area } from './Area';
 import { buildAncientTemple } from './areas/AncientTemple';
 import { buildBambooForest } from './areas/BambooForest';
 import { buildHuaShan } from './areas/HuaShan';
+import { buildSelectStage } from './areas/SelectStage';
 import { buildTitlePeak } from './areas/TitlePeak';
 import { Sky } from './Sky';
 
-const BUILDERS: Record<AreaId | 'title', () => Area> = {
-  title: buildTitlePeak, bamboo: buildBambooForest, temple: buildAncientTemple, huashan: buildHuaShan,
+const BUILDERS: Record<AreaId | 'title' | 'stage', () => Area> = {
+  title: buildTitlePeak, stage: buildSelectStage, bamboo: buildBambooForest, temple: buildAncientTemple, huashan: buildHuaShan,
 };
 
 /** Dựng, thay và dọn khu vực; gán ánh sáng, sương, bầu trời; điều khiển sấm chớp và huyết nguyệt. */
@@ -39,7 +40,7 @@ export class WorldBuilder {
     engine.scene.add(this.bolt);
   }
 
-  load(id: AreaId | 'title'): Area {
+  load(id: AreaId | 'title' | 'stage'): Area {
     if (this.area) disposeTree(this.area.group);
     const a = BUILDERS[id]();
     this.area = a;
@@ -66,11 +67,11 @@ export class WorldBuilder {
     this.engine.bloodTarget = on ? 1 : 0;
   }
 
-  /** Bốn PointLight đầu bám theo các nguồn sáng gần người chơi nhất; đèn thứ năm dành cho hiệu ứng. */
+  /** Các PointLight đầu bám theo nguồn sáng gần người chơi nhất; đèn cuối dành cho hiệu ứng. */
   private assignLights(p: THREE.Vector3, k: number): void {
     const near = [...this.area.lights].sort((a, b) => a.pos.distanceToSquared(p) - b.pos.distanceToSquared(p));
     const t = U.uTime.value;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < this.engine.points.length - 1; i++) {
       const light = this.engine.points[i], src = near[i];
       if (!src) { light.intensity = 0; continue; }
       if (light.position.distanceToSquared(src.pos) > 0.01) {

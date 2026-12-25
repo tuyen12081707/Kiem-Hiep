@@ -11,8 +11,17 @@ Game nhập vai hành động kiếm hiệp 3D chạy trên trình duyệt. Vite
 | `npm run build` | `tsc --noEmit` rồi `vite build` ra `dist/` |
 | `npm run preview` | Chạy thử bản `dist/` |
 | `npm test` | Vitest: công thức, biến chiêu, dung mạo, bản lưu, va chạm (fuzz 3 khu vực), kinh tế |
-| `npm run harness` | Kiểm tra trong trình duyệt thật: nhân vật, biến chiêu, hủy chiêu, dung mạo, bot chơi trọn game, nhịp khung hình. Chạy riêng: `npm run harness combat fps`. Ảnh ra `artifacts/harness` |
+| `npm run harness` | Kiểm tra trong trình duyệt thật: nhân vật, biến chiêu, hủy chiêu, thần thông, dung mạo, bot chơi trọn game, nhịp khung hình. Chạy riêng: `npm run harness combat arts fps`. Ảnh ra `artifacts/harness` |
+| `npm run harness mobile` | Bản điện thoại: chạm nhiều ngón thật, bố cục 4 cỡ màn hình, một lượt WebKit (`npx playwright install webkit`) |
+| `npm run harness face` | Nặn mặt theo ảnh, Chromium và WebKit, chặn mọi lần gọi ra ngoài |
+| `node tools/harness/daotu.mjs` | Con đường tu luyện, linh căn, thiên phú, độ kiếp |
+| `npm run pk` | Máy chủ giả lập cho tỷ thí (Java 21). Bản dev tự nối vào |
+| `node tools/harness/pk.mjs [danh\|mang]` | Hai trình duyệt đấu nhau thật qua máy chủ giả lập, cần `npm run pk` đang chạy. Hoặc `npm run harness pk`. `PK_LIVE=1`: qua máy chủ thật |
+| `node tools/harness/gpu.mjs [khu]` | So chi phí GPU của từng phần cảnh trên bản điện thoại |
+| `node tools/harness/facecal.mjs <canonical_face_model.obj> <thư mục ảnh>` | Đo lại `src/assets/face/basis.json`, cần khi đổi hình khuôn mặt trong Blender. Không commit ảnh |
 | `node tools/harness/live.mjs <url>` | Kiểm tra bản đã deploy: đủ GLB, tạo dung mạo, Tiếp Tục |
+| `node tools/harness/livepk.mjs <url>` | Bản đã deploy: máy tính và điện thoại gặp nhau bằng link mời |
+| `npx firebase-tools deploy --only database,auth -P vodai` | Đưa luật võ đài lên máy chủ tỷ thí, chạy sau khi sửa `database.rules.json` |
 | `npx firebase-tools deploy --only hosting` | Deploy `dist/`, chạy `npm run build` trước |
 | `npm run models` | Dựng lại nhân vật bằng Blender và nén. Cần tệp thân nền, xem đầu `tools/blender/build.sh` |
 
@@ -29,17 +38,20 @@ src/
     math.ts EventBus.ts
   engine/
     GameEngine.ts       Fixed timestep 60 Hz, renderer, composer, hit-stop, slow motion
-    InputManager.ts     Phím, chuột, pointer lock, buffer thao tác, tự lưu
+    InputManager.ts     Phím, chuột, pointer lock, cần gạt và nút ảo, buffer thao tác, tự lưu
+    device.ts           Nhận biết màn cảm ứng (TOUCH), đổi tên phím sang tên nút, toàn màn hình
     CameraRig.ts        Camera góc ba, lock-on, rung, tránh vật cản
     AudioSynth.ts       Web Audio: nhạc ngũ cung theo trạng thái, gió, hiệu ứng
     SaveStore.ts        Bản lưu có phiên bản và kiểm tra dữ liệu
     ScenePass.ts        Vẽ cảnh có khử răng cưa, tách khỏi hậu kỳ
+    LitePost.ts         Hậu kỳ một lượt cho điện thoại (quầng sáng, màu, mượt cạnh)
     materials.ts        PBR procedural, uniform chung U, sương, vật liệu hiệu ứng
   combat/
     formulas.ts         Hàm thuần: ngũ hành, sát thương, phân loại cú đánh, hitbox quét
     CombatSystem.ts     Hitbox/hurtbox, gạt, đỡ, thanh thế, phá thế
     SkillSystem.ts      Bốn tuyệt kỹ, chuỗi liên hoàn
-    MoveSystem.ts       Bảy biến chiêu theo hướng hoặc nối đòn
+    MoveSystem.ts       Biến chiêu theo hướng hoặc nối đòn
+    ArtSystem.ts        Thần thông, linh kiếm của biến chiêu, lôi kiếp, năng lực cảnh giới khi đánh trúng
     Projectiles.ts      Ám khí và kiếm khí
   entities/
     CharacterModels.ts  Nạp GLB, xương, mốc khuôn mặt
@@ -48,7 +60,10 @@ src/
     Cloth.ts            Áo choàng Verlet        rigStyles.ts  Ngoại hình từng loại
     Actor.ts            Lớp nền: di chuyển, đòn đánh, thanh thế
     Player.ts EnemyFactory.ts SpiritStones.ts
-  fx/                   Vệt kiếm, hạt, tàn ảnh, sóng xung kích, kiếm rơi
+  net/                  wire.ts (gói tin tỷ thí, hàm thuần), link.ts (Firebase)
+  vendor/vfx/           Hiệu ứng của 00GameDevs (MIT)
+  fx/                   Vệt kiếm, hạt, tàn ảnh, pháp tướng (VfxSystem), kiếm rơi của Boss
+    SpellFx.ts          Trận đồ, sét, cột sáng, vòm, linh kiếm instanced, đại thủ ấn, lá phù
   world/
     WorldBuilder.ts     Nạp khu vực, trời, ánh sáng, huyết nguyệt
     Collision.ts        Vật cản tròn/hộp, biên, độ cao mặt đất, raycast
@@ -57,7 +72,7 @@ src/
     Game.ts             Máy trạng thái, lock-on, tiến trình, nối sự kiện
     Encounters.ts       Kích hoạt trận, kết giới Boss, ghi nhận đã dọn
     context.ts          GameContext (hệ thống dùng chung) và GameEvents
-  ui/                   UIManager (DOM), AvatarPanel (màn Dung Mạo), style.css, icons.ts
+  ui/                   TouchPad (cần gạt và nút ảo), UIManager (DOM), AvatarPanel (màn Dung Mạo), style.css, icons.ts
   assets/models/        GLB nhân vật, sinh bằng `npm run models`, không sửa tay
 tools/
   blender/              Script dựng nhân vật và nén GLB
@@ -81,13 +96,38 @@ Quy tắc phụ thuộc: các hệ thống nói chuyện qua `GameContext` và `
 
 - ScenePass → UnrealBloom → Grade → OutputPass (ACES Filmic).
 - Three.js bản này đã bỏ `PCFSoftShadowMap`; `PCFShadowMap` hiện đã là bản lọc mềm.
-- Số đèn **cố định** (5 PointLight: 4 đèn lồng gần nhất và 1 cho hiệu ứng). Đổi số đèn lúc chơi sẽ buộc compile lại shader và gây khựng.
+- Số đèn **cố định** (máy tính 5 PointLight: 4 đèn lồng gần nhất và 1 cho hiệu ứng). Đổi số đèn lúc chơi sẽ buộc compile lại shader và gây khựng.
 - Chỉ `ScenePass` khử răng cưa. Bật MSAA cho cả chuỗi hậu kỳ sẽ tốn thêm vài ms mỗi khung mà không đẹp hơn.
 - `GameEngine.adapt()` tự hạ khử răng cưa rồi độ phân giải (`LOAD_STEPS`) khi dưới 54 fps, và thử nâng lại sau.
+- Tóc gồm lọn đặc và thẻ tóc mỏng. Shader `hair` phân loại bằng `uv.x`: dưới −0.5 là da đầu, trên 1.5 là thẻ, còn lại là lọn. Thẻ dùng `alphaToCoverage`, không cần sắp xếp thứ tự vẽ.
+- Màu đỉnh của da gần 0 là mặt trong khoang miệng (`dark_mouth`), shader `skin` tô tối.
 - `U.uNear` làm mờ vật sát camera (mặc định 2.6). Màn Dung Mạo đặt 0.05 rồi trả lại.
 - Hiệu ứng mới phải có pool dựng sẵn trước `warmUp()`, nếu không lần dùng đầu sẽ giật.
+- Hiệu ứng pháp thuật trộn kiểu premultiplied (`GLAZE` trong `SpellFx.ts`) và giữ màu mảng lớn dưới 1. Dùng additive hoặc màu quá 1 trên mảng lớn thì bloom làm trắng xóa cả màn hình.
+- HUD: phần đổi mỗi khung (vòng hồi chiêu, viền sáng) phải nằm ở lớp riêng, chỉ chạy `transform`/`opacity`. Vẽ lại ô có bóng đổ mỗi khung từng kéo game từ 60 xuống 50 fps.
 - Sương nằm trong shader qua uniform `U`, không dùng `scene.fog`.
 - MSAA có thể nội suy `vUv` ra ngoài 0..1: luôn bọc `max(…, 0.)` trước `pow`.
+
+### Điện thoại
+
+- `TOUCH` (`engine/device.ts`) quyết định một lần lúc nạp trang. `UIManager.buildTouch` dời chính các ô chiêu của HUD vào `.pad`; CSS riêng nằm sau `.touch` ở cuối `style.css`.
+- Nút ảo phải gắn qua `TouchPad.bind`: nó chặn cú click ảo sau khi nhấc ngón, nếu không click đó bấm trúng bảng vừa mở.
+- Cần gạt cho hướng lẻ, `pickMove` chỉ lấy trục mạnh hơn. Nhát chém do giữ nút sinh ra (`fed`) bị bỏ khi thả hoặc khi né, nhảy, đỡ.
+- Đồ họa: mức mặc định Vừa, chỉ đọc mức đã lưu khi `picked`. Bóng đổ vẽ cách khung, cỏ còn 60%, trúc ít cạnh hơn, nhân vật rút gọn chỉ mục bằng `MeshoptSimplifier` lúc nạp.
+- `adapt()` ở nấc thấp nhất mà vẫn chậm thì thử vẽ nét lại: nhịp không đổi nghĩa là máy bị khóa nhịp (tiết kiệm pin 30 fps), giữ nét và nhớ trần đó.
+- Chữ nhắc phím dùng `K()` / `keyName` / `inputName` để đổi theo thiết bị, không viết cứng tên phím.
+
+- Điện thoại dùng `LitePost` thay chuỗi EffectComposer, 3 PointLight thay vì 5, và nhiễu đọc từ texture (`noiseTexture`). Shader nào dùng `NOISE_GLSL` mà không trải `U` thì phải trải `NOISE_UNIFORMS`, thiếu là đen màn hình trên điện thoại còn máy tính vẫn đúng.
+- `adapt()` ghi nấc tải vào `than-kiem-luc.load`, lần sau bắt đầu từ nấc đó lùi một. Mở trang với `?fps` để hiện bảng đo.
+- Bắt buộc xoay ngang: `.turn` (CSS) và `UPRIGHT` (`Game.ts`) dùng chung điều kiện dọc và rộng tối đa 600px, sửa thì sửa cả hai. Cầm dọc thì tự tạm dừng, xoay lại tự chơi tiếp.
+
+### Nặn mặt theo ảnh
+
+`AvatarPanel` → `ui/faceImport.ts` (đọc ảnh, báo lỗi) → `ui/faceDetector.ts` (MediaPipe Face Landmarker, chỉ tải khi chọn ảnh) → `entities/faceFit.ts` (thuần toán: khớp đầu, trừ nụ cười, giải ra thanh trượt, màu da và tóc).
+
+- Ảnh không rời máy và không được lưu, chỉ lưu các thanh trượt. Màn hình có ghi lời hứa này nên phải giữ đúng.
+- `@mediapipe/tasks-vision` ghim ở **0.10.21**. Bản mới (đã xem 1.5.0) gửi số liệu sử dụng về Google; không nâng nếu chưa kiểm tra lại.
+- `cheek`, `brow`, `ear`, `noseHeight` không đo được từ ảnh chính diện nên để 0.
 
 ### Quy ước trục
 
@@ -117,6 +157,22 @@ Mỗi đòn là một `AttackDef`: **windup → active → recovery** tính bằ
 | E | Lăng Ba Vi Bộ | 12 | 1.6s | 40 Linh Thạch |
 | R | Vạn Kiếm Quy Tông | 50 | 14s | 70 Linh Thạch, Trúc Cơ |
 
+### Thần thông
+
+Số liệu ở `SKILLS` và `ART`, xử lý ở `ArtSystem` (riêng ngự kiếm ở `Player`). Giá 0 nghĩa là được tặng khi đột phá, và `parseProgress` tự bù cho bản lưu cũ.
+
+| Phím | Tên | Nội lực | Hồi chiêu | Điều kiện |
+|---|---|---|---|---|
+| X | Ngũ Hành Linh Phù | 16 | 5s | 30 Linh Thạch |
+| Z | Cửu Thiên Dẫn Lôi | 26 | 8s | 55 Linh Thạch, Trúc Cơ |
+| B | Thanh Liên Kiếm Trận | 38 | 16s | 90 Linh Thạch, Kết Đan |
+| H | Ngự Kiếm Phi Hành | 5, rồi hao dần | 0.6s | Kết Đan |
+| N | Kim Thân Pháp Tướng | 45 | 40s | Nguyên Anh |
+| Y | Phiên Thiên Chưởng | 55 | 22s | Hóa Thần |
+| U | Hư Không Kiếm Vực | 65 | 38s | Luyện Hư |
+
+Khi bay, `pos.y` vẫn nằm trên mặt đất, độ cao chỉ ở `rig.lift` (`liftY`). `land()` cộng độ cao vào `pos.y` rồi để rơi tự nhiên.
+
 ### Biến chiêu
 
 Số liệu ở `MOVES`, `MOVE`, `MOVE_ATTACKS`; luật chọn là hàm thuần `pickMove`. Biến chiêu đang hồi hoặc thiếu nội lực thì ra chiêu gốc.
@@ -130,6 +186,19 @@ Số liệu ở `MOVES`, `MOVE`, `MOVE_ATTACKS`; luật chọn là hàm thuần 
 | Chuột trái x2, Q | Khai Thiên Trảm | 22 | 5s |
 | Nhảy, chuột trái | Lạc Nhạn Kích | 0 | 1s |
 | Né, chuột trái | Hồi Mã Thương | 0 | 0.8s |
+| S + R | Kiếm Liên Hộ Thân | 26 | 13s |
+| A / D + R | Nhất Kiếm Khai Sơn | 32 | 10s |
+| Nhảy, Q | Thiên Ngoại Phi Tiên | 18 | 5s |
+| Né, Q | Ảnh Kiếm Truy Hồn | 16 | 4s |
+| Chuột trái x2, Z | Lôi Đình Trảm | 22 | 6s |
+
+### Thiền
+
+Phím T, số liệu ở `MEDITATE`: thân bay lơ lửng (clip `levitate`), mỗi giây hồi 9% máu và 16% nội lực, giữa trận còn 35% tốc độ đó. Di chuyển, ra chiêu, né, đỡ hoặc trúng đòn là thoát. Đây là trạng thái `levitate`, khác với `meditate` (đả tọa ở bồ đoàn, mở bảng tu luyện).
+
+### Mật lệnh
+
+Phím K, hoặc nút trong bảng Tạm Dừng / Thiết Lập. Mã và số Linh Thạch ở `CHEAT` (`balance.ts`), xử lý ở `Game.cheat`.
 
 ### Hủy chiêu
 
@@ -139,24 +208,58 @@ Nhảy, né, đỡ và tuyệt kỹ cắt được đòn đang ra ở pha windup
 
 | Loại | Hệ | Máu | Thế | Công | Linh Thạch |
 |---|---|---|---|---|---|
-| Sơn Tặc | Thổ | 125 | 66 | 18 | 12 |
-| Cung Thủ Ám Khí | Mộc | 80 | 42 | 15 | 14 |
-| Sát Thủ Ảnh Vệ | Thủy | 105 | 52 | 21 | 20 |
-| Thiết Chưởng Hộ Pháp | Kim | 1500 | 230 | 31 | 130 |
-| Huyết Ma Kiếm Tôn | Hỏa | 4000 | 300 | 33 | 300 |
+| Sơn Tặc | Thổ | 125 | 66 | 18 | 21 |
+| Cung Thủ Ám Khí | Mộc | 80 | 42 | 15 | 25 |
+| Sát Thủ Ảnh Vệ | Thủy | 105 | 52 | 21 | 35 |
+| Thiết Chưởng Hộ Pháp | Kim | 2100 | 230 | 31 | 230 |
+| Huyết Ma Kiếm Tôn | Hỏa | 6400 | 300 | 33 | 500 |
 
 Huyết Ma Kiếm Tôn không thể tụt dưới 50% máu trước khi chuyển Phase 2 (huyết nguyệt, 2 phân thân, bộ đòn `LORD_PHASE2`).
 
 ### Tu luyện
 
-| Cảnh giới | Linh Thạch | Tổng tầng cần | Hệ số |
-|---|---|---|---|
-| Luyện Khí | 0 | 0 | 1.0 |
-| Trúc Cơ | 40 | 2 | 1.18 |
-| Kim Đan | 90 | 6 | 1.4 |
-| Kiếm Thánh | 180 | 11 | 1.7 |
+| Cảnh giới | Linh Thạch | Tổng tầng cần | Hệ số | Năng lực |
+|---|---|---|---|---|
+| Luyện Khí | 0 | 0 | 1.0 | Thiền, phù lục |
+| Trúc Cơ | 40 | 2 | 1.18 | Linh quang hộ thể chặn 22% máu tối đa |
+| Kết Đan | 90 | 5 | 1.4 | Ngự kiếm |
+| Nguyên Anh | 150 | 8 | 1.65 | Tái sinh một lần mỗi lượt nghỉ, Pháp Tướng |
+| Hóa Thần | 240 | 12 | 1.95 | Chậm thời gian khi có đòn NGUY, 5 đạo lôi kiếp |
+| Luyện Hư | 340 | 16 | 2.3 | Kiếm vực |
+| Hợp Thể | 460 | 20 | 2.7 | Nhát thứ ba gọi linh kiếm truy sát |
+| Đại Thừa | 600 | 24 | 3.15 | Hồi chiêu nhanh hơn 30% |
+| Độ Kiếp | 800 | 27 | 3.7 | Chém trúng có 25% dẫn sét, 9 đạo lôi kiếp |
+| Chân Tiên | 1000 | 30 | 4.4 | Nội lực giảm nửa, uy lực +30%, 12 đạo lôi kiếp |
 
-Giá mỗi tầng = `base + growth × tầng hiện tại` (`UPGRADES`). Đường chính cho khoảng 408 Linh Thạch trước Boss cuối. Đả tọa ở bồ đoàn làm quái thường xuất hiện lại để luyện thêm. Chết không mất Linh Thạch. Test kinh tế sẽ báo lỗi nếu đường chính không đủ mở cả bốn tuyệt kỹ.
+Bản lưu chỉ ghi chỉ số cảnh giới, nên không được chèn cảnh giới mới vào giữa danh sách. Lôi kiếp luôn chừa lại ít nhất 1 máu. "Hành tẩu lại" tăng `cycle`: địch mạnh hơn và rơi nhiều đá hơn theo `CYCLE`.
+
+Giá mỗi tầng = `base + growth × tầng hiện tại` (`UPGRADES`). Đường chính cho khoảng 720 Linh Thạch trước Boss cuối. Đả tọa ở bồ đoàn làm quái thường xuất hiện lại để luyện thêm. Chết không mất Linh Thạch. Test kinh tế sẽ báo lỗi nếu đường chính không đủ học mọi chiêu phải mua.
+
+### Đạo tu, linh căn, thiên phú
+
+Dữ liệu thuần ở `core/build.ts`: 4 con đường (kiếm, pháp, thể, linh), linh căn theo `seed`, thẻ thiên phú mỗi lần đột phá, tỷ lệ độ kiếp và đan dược. `Progress` kế thừa `Build`. Màn chọn nhân vật dùng khu `stage` (`world/areas/SelectStage.ts`). Trang phục ghép mảnh ở `entities/regalia.ts`; `CINCH` (`CharacterModels.ts`) thắt eo lúc nạp GLB.
+
+### Hiệu ứng ngoài
+
+`src/vendor/vfx` là mã của 00GameDevs (MIT, giữ `LICENSE`), không sửa tay. Dùng qua `spells.show(id, x, z, yaw)`, cấu hình ở `fx/Showpiece.ts`. Bộ gốc kèm PointLight, phải gỡ vì số đèn cố định.
+
+## Tỷ thí qua mạng
+
+`ui/DuelPanel` → `Game.openDuel` → `net/link.ts` (Firebase Realtime Database, đăng nhập ẩn danh, chỉ tải khi vào võ đài) → `game/Duel.ts` (điều phối) → `entities/RemoteFoe.ts` (người khác). Gói tin ở `net/wire.ts`, quyền ghi ở `database.rules.json`.
+
+- **Người bị đánh phân xử.** Máy người đánh thấy trúng thì gửi `h`; máy kia áp đỡ, gạt, né của chính mình rồi trả `o`. Nhờ vậy gạt theo mắt nhìn vẫn chuẩn dù có độ trễ. Không máy nào được trừ máu người khác.
+- Mọi hàm đọc gói tin phải chịu được dữ liệu rác và kẹp số. Vẫn có thể gian lận bằng cách tự sửa máu của mình, vì không có máy chủ chạy luật chơi.
+- `Duel.record()` bọc `startAttack`, `rig.play`, `spells.*`, `vfx.ring`: chiêu mới dùng các hàm này thì đối thủ tự thấy. Chiêu giữ lâu (`rune` không có thời hạn, `dome`) không truyền được, nên bị khóa ở `SKILLS` trong `Duel.ts`.
+- **Không được ghi bản lưu khi `this.duel` khác null.** `pk.mjs` so từng chữ.
+- Tạm dừng không dừng mô phỏng, ẩn tab quá 8 giây thì rời phòng. `engine.steady` tắt chậm thời gian.
+- Trang web nằm ở dự án `kiem-hiep-dbd57`, máy chủ tỷ thí ở dự án riêng `kiem-hiep-vo-dai` (Singapore, tên tắt `vodai`). Không chạy `firebase deploy` trơn: nó đưa luật vào nhầm dự án.
+- Bản dev mở với `?mayChuThat` thì nối máy chủ thật thay vì máy giả lập.
+- Chỗ ngồi phải được làm mới mỗi `PK.seatBeat`; quá 60 giây thì luật cho người khác dọn. `set` chỗ và `onDisconnect` phải gửi cùng một lượt, tách ra là có lúc sót chỗ ma.
+- Thư có mã xoay vòng `<chỗ gửi><00..99>`, ghi đè không được: đừng đổi sang `push()`, luật sẽ từ chối.
+- `o` và `r` chỉ được nhận khi khớp với đòn mình đã gửi (`owed`, `struck`). Loại thư trả lời mới cũng phải qua `claim`.
+- `Duel.admit` dựng mỗi nhịp một nhân vật, vì dựng `RemoteFoe` khá nặng.
+- `LIVE` trong `link.ts` để trống thì nút Tỷ Thí ẩn ở bản build. Gói Spark giới hạn 100 kết nối cùng lúc.
+- Link mời: `?phong=mã`.
 
 ## Va chạm
 
@@ -165,7 +268,7 @@ Giá mỗi tầng = `base + growth × tầng hiện tại` (`UPGRADES`). Đườ
 
 ## Bản lưu
 
-`localStorage`: `than-kiem-luc.save`. Tự lưu mỗi 10 giây, khi dọn xong trận, mua nâng cấp, đổi khu vực, tạm dừng, ẩn tab. "Tiếp Tục" đưa về đầu khu vực đã lưu. Trường `avatar` không bắt buộc: bản lưu cũ thiếu trường này dùng dung mạo mặc định. Đổi cấu trúc `Progress` theo kiểu không tương thích thì tăng `version` và cập nhật `parseProgress`.
+`localStorage`: `than-kiem-luc.save`. Tự lưu mỗi 10 giây, khi dọn xong trận, mua nâng cấp, đổi khu vực, tạm dừng, ẩn tab. "Tiếp Tục" đưa về đầu khu vực đã lưu. Trường `avatar` không bắt buộc: bản lưu cũ thiếu trường này dùng dung mạo mặc định. Mẫu dung mạo có sẵn khai báo ở `PRESETS` (`Avatar.ts`). Đổi cấu trúc `Progress` theo kiểu không tương thích thì tăng `version` và cập nhật `parseProgress`.
 
 ## Mở rộng
 

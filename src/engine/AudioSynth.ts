@@ -52,7 +52,7 @@ export class AudioSynth {
 
   /** Phải gọi từ một thao tác của người dùng (click/phím) theo chính sách autoplay của trình duyệt. */
   unlock(): void {
-    if (this.ctx) { if (this.ctx.state === 'suspended' && !document.hidden) void this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running' && !document.hidden) void this.ctx.resume(); return; }
     let ctx: AudioContext;
     try { ctx = new AudioContext({ latencyHint: 'interactive' }); } catch { return; }
     this.ctx = ctx;

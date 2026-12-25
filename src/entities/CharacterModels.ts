@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
+import { TOUCH } from '../engine/device';
 import { FACE_KEYS, type FaceKey } from './Avatar';
 import { JOINTS, type JointName } from './clips';
 
@@ -39,6 +41,24 @@ const floats = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: 
 
 /** Đi qua Vite nên tên tệp có mã băm: trình duyệt lưu đệm lâu dài mà không bao giờ dùng nhầm bản cũ. */
 const URLS = import.meta.glob<string>('../assets/models/*.glb', { query: '?url', import: 'default', eager: true });
+/** Thắt eo cho nhân vật chính: bóp thân áo quanh đai, vai và cánh tay giữ nguyên. Trả về phần giữ lại theo bề ngang và bề dày. */
+const CINCH = { wide: 0.17, deep: 0.24, above: 0.2, below: 0.11 } as const;
+const ARM = (['shR', 'elR', 'haR', 'shL', 'elL', 'haL'] as const).map((j) => JOINTS.indexOf(j));
+function cinch(pos: Float32Array, si: Uint8Array, sw: Float32Array, waistY: number): void {
+  for (let i = 0; i < pos.length / 3; i++) {
+    let arm = 0;
+    for (let k = 0; k < 4; k++) if (ARM.includes(si[i * 4 + k])) arm += sw[i * 4 + k];
+    const d = pos[i * 3 + 1] - waistY, g = Math.exp(-((d / (d > 0 ? CINCH.above : CINCH.below)) ** 2)) * (1 - Math.min(1, arm));
+    pos[i * 3] *= 1 - CINCH.wide * g;
+    pos[i * 3 + 2] *= 1 - CINCH.deep * g;
+  }
+}
+/** Điện thoại: bớt tam giác ngay lúc nạp. Chỉ rút gọn chỉ mục nên xương, hình thái khuôn mặt và UV giữ nguyên. */
+function lighten(index: Uint32Array, pos: Float32Array, region: Region, hero: boolean): Uint32Array {
+  if (!TOUCH || index.length < 1500 || region === 'eye') return index;
+  const keep = hero ? (region === 'skin' ? 0.5 : 0.3) : 0.2;
+  return MeshoptSimplifier.simplify(index, pos, 3, Math.floor((index.length * keep) / 3) * 3, hero ? 0.01 : 0.02)[0];
+}
 async function load(loader: GLTFLoader, id: ModelId): Promise<void> {
   const gltf = await loader.loadAsync(URLS[`../assets/models/${id}.glb`]);
   const meta = JSON.parse((gltf.scene.userData as { rig: string }).rig) as { joints: Record<JointName, V3>; tip: Record<'R' | 'L', V3>; grip: Record<'R' | 'L', V3>; face: FaceMarks; waist: [number, number, number, number]; headC: V3; top: number };
@@ -48,7 +68,7 @@ async function load(loader: GLTFLoader, id: ModelId): Promise<void> {
   for (const s of ['R', 'L'] as const) {
     aim(`sh${s}`, bind[`el${s}`]); aim(`el${s}`, bind[`ha${s}`]); aim(`ha${s}`, new THREE.Vector3(...meta.tip[s]));
     aim(`th${s}`, bind[`kn${s}`]); aim(`kn${s}`, bind[`ft${s}`]);
-    rot[`ft${s}`].setFromAxisAngle(new THREE.Vector3(0, 1, 0), (s === 'R' ? -1 : 1) * 0.2);
+    rot[`ft${s}`].setFromAxisAngle(new THREE.Vector3(0, 1, 0), (s === 'R' ? -1 : 1) * 0.13);
   }
   const one = new THREE.Vector3(1, 1, 1), inverses = JOINTS.map((j) => new THREE.Matrix4().compose(bind[j], rot[j], one).invert());
   const local = Object.fromEntries(JOINTS.map((j) => {
@@ -56,7 +76,7 @@ async function load(loader: GLTFLoader, id: ModelId): Promise<void> {
     return [j, p ? bind[j].clone().sub(bind[p]).applyQuaternion(rot[p].clone().invert()) : bind[j].clone()];
   })) as Record<JointName, THREE.Vector3>;
   const thigh = local.knR.length(), shin = local.ftR.length(), hipY = -local.thR.y + thigh + shin + bind.ftR.y;
-  const pieces: Piece[] = [];
+  const pieces: Piece[] = [], hero = id.startsWith('hero'), [wx, wf, wb, wy] = meta.waist, waist: CharacterModel['waist'] = hero ? [wx * (1 - CINCH.wide), wf * (1 - CINCH.deep), wb * (1 - CINCH.deep), wy] : meta.waist;
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse((o) => {
     const m = o as THREE.SkinnedMesh;
@@ -72,17 +92,20 @@ async function load(loader: GLTFLoader, id: ModelId): Promise<void> {
     const col = floats(at.color as THREE.BufferAttribute, 1), morphs: Piece['morphs'] = {}, dict = m.morphTargetDictionary ?? {};
     // Lưới nén lượng tử hóa: đưa đỉnh về mét bằng ma trận của node
     const pos = floats(at.position as THREE.BufferAttribute, 3), nor = floats(at.normal as THREE.BufferAttribute, 3);
+    if (hero && part === 'base') cinch(pos, si, sw, bind.hips.y + meta.waist[3]);
     const deltas = g.morphAttributes.position ?? [];
     for (const k of FACE_KEYS) if (deltas[dict[k]]) { const d = floats(deltas[dict[k]] as THREE.BufferAttribute, 3); if (!g.morphTargetsRelative) for (let i = 0; i < d.length; i++) d[i] -= pos[i]; morphs[k] = d; }
-    pieces.push({ part, region, count: n, position: pos, normal: nor, uv: at.uv ? floats(at.uv as THREE.BufferAttribute, 2) : new Float32Array(n * 2), ao: col, skinIndex: si, skinWeight: sw, index: Uint32Array.from((g.index as THREE.BufferAttribute).array), morphs });
+    pieces.push({ part, region, count: n, position: pos, normal: nor, uv: at.uv ? floats(at.uv as THREE.BufferAttribute, 2) : new Float32Array(n * 2), ao: col, skinIndex: si, skinWeight: sw, index: lighten(Uint32Array.from((g.index as THREE.BufferAttribute).array), pos, region, id.startsWith('hero')), morphs });
   });
   const grip = Object.fromEntries((['R', 'L'] as const).map((s) => [s, new THREE.Vector3(...meta.grip[s]).sub(bind[`ha${s}`]).applyQuaternion(rot[`ha${s}`].clone().invert())])) as Record<'R' | 'L', THREE.Vector3>;
-  MODELS.set(id, { pieces, bind, inverses, local, hipY, thigh, shin, grip, face: meta.face, waist: meta.waist, headY: meta.headC[1], top: meta.top });
+  MODELS.set(id, { pieces, bind, inverses, local, hipY, thigh, shin, grip, face: meta.face, waist, headY: meta.headC[1], top: meta.top });
 }
 /** Nạp mọi nhân vật trước khi vào game, nhờ vậy CharacterRig dựng đồng bộ như trước. */
-export async function loadCharacterModels(ids: ModelId[] = IDS): Promise<void> {
+export async function loadCharacterModels(onProgress: (k: number) => void = () => {}, ids: ModelId[] = IDS): Promise<void> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  await Promise.all(ids.map((id) => load(loader, id)));
+  if (TOUCH) await MeshoptSimplifier.ready;
+  let done = 0;
+  await Promise.all(ids.map((id) => load(loader, id).then(() => onProgress(++done / ids.length))));
 }
 export function characterModel(id: ModelId): CharacterModel {
   const m = MODELS.get(id);

@@ -13,6 +13,9 @@ export class CameraRig {
   private current = 5;
   private fovKick = 0;
   private roll = 0;
+  private zoom = 1;
+  private pullTo = 1;
+  private pullT = 0;
 
   constructor(readonly camera: THREE.PerspectiveCamera) {}
 
@@ -21,10 +24,14 @@ export class CameraRig {
     this.yaw = yaw;
     this.pitch = 0.2;
     this.current = this.distance;
+    this.zoom = 1;
+    this.pullT = 0;
     this.trauma = 0;
   }
   shake(v: number): void { this.trauma = Math.min(1, this.trauma + v); }
   kick(v: number): void { this.fovKick = Math.max(this.fovKick, v); }
+  /** Lùi máy ra xa `k` lần trong `time` giây để thấy trọn chiêu lớn. */
+  pull(k: number, time: number): void { if (this.pullT <= 0 || k >= this.pullTo) this.pullTo = k; this.pullT = Math.max(this.pullT, time); }
   look(dx: number, dy: number): void {
     this.yaw = wrapAngle(this.yaw - dx * 0.0023);
     this.pitch = clamp(this.pitch + dy * 0.0019, -0.42, 1.15);
@@ -44,11 +51,13 @@ export class CameraRig {
       this.pitch = damp(this.pitch, clamp(0.3 - (lock.height - 1.8) * 0.05 - (lock.pos.y - target.y) * 0.05, 0.1, 0.5), 4, dt);
       want = clamp(this.distance + d * 0.12, 4.8, 7.4);
     }
+    this.zoom = damp(this.zoom, (this.pullT -= dt) > 0 ? this.pullTo : 1, 3.5, dt);
+    want *= this.zoom;
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     // Lệch vai phải nhẹ để nhân vật không che mục tiêu.
     const ox = -fz * 0.45, oz = fx * 0.45;
-    const ax = this.focus.x + ox, ay = this.focus.y, az = this.focus.z + oz;
+    const ax = this.focus.x + ox, ay = this.focus.y + (this.zoom - 1) * 1.7, az = this.focus.z + oz;
     const bx = ax - fx * cp * want, by = ay + sp * want, bz = az - fz * cp * want;
     const clear = world.raycast(ax, ay, az, bx, by, bz, 0.25);
     const dist = Math.max(1.1, want * clear);
@@ -64,7 +73,8 @@ export class CameraRig {
     this.roll = Math.sin(t * 0.83 + 1) * s * 0.03;
     c.rotateZ(this.roll);
     this.fovKick = damp(this.fovKick, 0, 6, dt);
-    const fov = 56 + this.fovKick;
+    // Màn dọc hẹp ngang: mở rộng góc nhìn để vẫn thấy địch hai bên
+    const fov = (c.aspect < 1.1 ? Math.min(84, Math.atan(Math.tan(0.52) / c.aspect) * 360 / Math.PI) : 56) + this.fovKick;
     if (Math.abs(c.fov - fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
   }
 }
