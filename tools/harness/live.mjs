@@ -3,13 +3,15 @@ process.env.HARNESS_URL = process.argv[2];
 const { open, OUT, report } = await import('./browser.mjs');
 
 const r = report('link thật'), { browser, page, logs } = await open({ path: '', width: 1440, height: 810, init: () => {} });
-const glb = [];
-page.on('response', (x) => { if (x.url().includes('.glb')) glb.push([x.status(), x.headers()['cache-control'] ?? '']); });
+// Gom theo tên tệp: lần mở đầu có thể còn đang tải dở khi trang được tải lại nên một tệp có thể trả về hai lần
+const files = new Map();
+page.on('response', (x) => { if (x.url().includes('.glb')) files.set(x.url(), [x.status(), x.headers()['cache-control'] ?? '']); });
 const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('than-kiem-luc.save')));
 const hud = () => page.waitForFunction(() => { const v = document.querySelector('.vitals'); return v && v.getClientRects().length > 0; }, null, { timeout: 60000 });
 await page.reload();
 await page.click('text=Bắt Đầu Hành Tẩu', { timeout: 60000 });
-r.check(glb.length === 7 && glb.every(([s, c]) => s === 200 && c.includes('immutable')), 'tải đủ 7 nhân vật, có lưu đệm', JSON.stringify(glb[0]));
+const glb = [...files.values()];
+r.check(glb.length === 7 && glb.every(([s, c]) => s === 200 && c.includes('immutable')), 'tải đủ 7 nhân vật, có lưu đệm', `${glb.length} tệp, ${JSON.stringify(glb[0])}`);
 await page.click('.chips >> text=Nữ');
 await page.click('text=Tóc và y phục');
 await page.click('text=Hồng Mai'); await page.click('text=Đuôi ngựa');
