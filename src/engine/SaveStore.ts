@@ -1,0 +1,90 @@
+import { REALMS, SKILL_IDS, UPGRADES, UPGRADE_IDS } from '../core/balance';
+import type { AreaId, SkillId, UpgradeId } from '../core/types';
+
+export interface Settings { master: number; music: number; sfx: number; sensitivity: number; quality: 'low' | 'medium' | 'high' }
+export interface Progress {
+  version: 1;
+  area: AreaId;
+  stones: number;
+  realm: number;
+  upgrades: Record<UpgradeId, number>;
+  skills: SkillId[];
+  /** id các trận đã dọn sạch, ví dụ "bamboo:0". */
+  cleared: string[];
+  finished: boolean;
+  kills: number;
+  parries: number;
+  deaths: number;
+  playTime: number;
+}
+export type KeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+const SAVE_KEY = 'than-kiem-luc.save';
+const SETTINGS_KEY = 'than-kiem-luc.settings';
+const AREAS: AreaId[] = ['bamboo', 'temple', 'huashan'];
+
+export const defaultSettings = (): Settings => ({ master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, quality: 'high' });
+export const newProgress = (): Progress => ({
+  version: 1, area: 'bamboo', stones: 0, realm: 0,
+  upgrades: { congLuc: 0, noiLuc: 0, hoiKhi: 0, thePhach: 0 },
+  skills: ['combo'], cleared: [], finished: false, kills: 0, parries: 0, deaths: 0, playTime: 0,
+});
+
+const int = (v: unknown, lo: number, hi: number): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.floor(v))) : null;
+
+/** Kiểm tra dữ liệu đọc từ localStorage. Trả về null nếu hỏng, khi đó game coi như chưa có bản lưu. */
+export function parseProgress(raw: string | null): Progress | null {
+  if (!raw) return null;
+  try {
+    const d = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!d || typeof d !== 'object' || d.version !== 1 || !AREAS.includes(d.area as AreaId)) return null;
+    const p = newProgress();
+    p.area = d.area as AreaId;
+    const stones = int(d.stones, 0, 1e7), realm = int(d.realm, 0, REALMS.length - 1);
+    if (stones === null || realm === null) return null;
+    p.stones = stones;
+    p.realm = realm;
+    const ups = (d.upgrades ?? {}) as Record<string, unknown>;
+    for (const id of UPGRADE_IDS) p.upgrades[id] = int(ups[id], 0, UPGRADES[id].max) ?? 0;
+    if (Array.isArray(d.skills)) p.skills = SKILL_IDS.filter((s) => s === 'combo' || (d.skills as unknown[]).includes(s));
+    if (Array.isArray(d.cleared)) p.cleared = d.cleared.filter((c): c is string => typeof c === 'string');
+    p.finished = d.finished === true;
+    p.kills = int(d.kills, 0, 1e9) ?? 0;
+    p.parries = int(d.parries, 0, 1e9) ?? 0;
+    p.deaths = int(d.deaths, 0, 1e9) ?? 0;
+    p.playTime = typeof d.playTime === 'number' && Number.isFinite(d.playTime) ? Math.max(0, d.playTime) : 0;
+    return p;
+  } catch {
+    return null;
+  }
+}
+
+export class SaveStore {
+  constructor(private readonly store: KeyValueStore | null) {}
+  load(): Progress | null {
+    try { return parseProgress(this.store?.getItem(SAVE_KEY) ?? null); } catch { return null; }
+  }
+  save(p: Progress): boolean {
+    try { this.store?.setItem(SAVE_KEY, JSON.stringify(p)); return this.store !== null; } catch { return false; }
+  }
+  loadSettings(): Settings {
+    const s = defaultSettings();
+    try {
+      const d = JSON.parse(this.store?.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>;
+      for (const k of ['master', 'music', 'sfx'] as const) {
+        const v = d[k];
+        if (typeof v === 'number' && v >= 0 && v <= 1) s[k] = v;
+      }
+      if (typeof d.sensitivity === 'number' && d.sensitivity >= 0.2 && d.sensitivity <= 3) s.sensitivity = d.sensitivity;
+      if (d.quality === 'low' || d.quality === 'medium' || d.quality === 'high') s.quality = d.quality;
+    } catch { /* cài đặt hỏng: dùng mặc định */ }
+    return s;
+  }
+  saveSettings(s: Settings): void {
+    try { this.store?.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* bộ nhớ đầy hoặc bị chặn: bỏ qua */ }
+  }
+}
+export function browserStore(): KeyValueStore | null {
+  try { return window.localStorage; } catch { return null; }
+}

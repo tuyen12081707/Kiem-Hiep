@@ -1,0 +1,199 @@
+import * as THREE from 'three';
+import { DASH, ELEMENT_INFO, PLAYER_COMBO, SKILL_IDS, SKILLS, SWORDS, WAVE } from '../core/balance';
+import { clamp01, distToSegment, TAU } from '../core/math';
+import type { SkillId, StrikeSpec } from '../core/types';
+import type { Actor } from '../entities/Actor';
+import { JADE } from '../fx/VfxSystem';
+import type { GameContext } from '../game/context';
+
+const JADE_HOT = new THREE.Color(0.35, 1.5, 1);
+const WAVE_SPEC: StrikeSpec = { id: 'wave', kind: 'normal', damage: WAVE.damage, posture: WAVE.posture, knockback: WAVE.knockback, hitStop: 0.07, ranged: true };
+const DASH_SPEC: StrikeSpec = { id: 'dash', kind: 'normal', damage: DASH.damage, posture: DASH.posture, knockback: 0.5, hitStop: 0.03, ranged: true };
+const RAIN_SPEC: StrikeSpec = { id: 'swords', kind: 'normal', damage: SWORDS.damage, posture: SWORDS.posture, knockback: 0.8, hitStop: 0.022, ranged: true };
+
+/** Bốn tuyệt kỹ của người chơi, hồi chiêu và nội lực. */
+export class SkillSystem {
+  readonly cooldowns: Record<SkillId, number> = { combo: 0, wave: 0, dash: 0, swords: 0 };
+  private comboIndex = 0;
+  private comboTimer = 0;
+  private queued = false;
+  private waveDelay = -1;
+  private dash: { t: number; yaw: number; hit: Set<Actor>; moved: number; ghostT: number } | null = null;
+  private orbit: { t: number; ids: number[]; launched: number } | null = null;
+  private readonly p = new THREE.Vector3();
+  private readonly q = new THREE.Vector3();
+  constructor(private readonly ctx: GameContext) {}
+
+  reset(): void {
+    for (const id of SKILL_IDS) this.cooldowns[id] = 0;
+    this.comboIndex = 0; this.queued = false; this.waveDelay = -1; this.dash = null; this.orbit = null;
+  }
+  get dashing(): boolean { return this.dash !== null; }
+  unlocked(id: SkillId): boolean { return this.ctx.player.skills.has(id); }
+  private power(): number { return this.ctx.player.skillPower; }
+
+  /** Kiểm tra mở khóa, hồi chiêu, nội lực; trừ chi phí nếu dùng được. */
+  private pay(id: SkillId): boolean {
+    const s = SKILLS[id], { player, events } = this.ctx;
+    const fail = (text: string): boolean => { events.emit('notice', { text, tone: 'warn' }); this.ctx.sound('deny'); return false; };
+    if (!this.unlocked(id)) return fail(`Chưa lĩnh ngộ ${s.name} — đả tọa (C) để mở khóa`);
+    if (this.cooldowns[id] > 0) return false;
+    if (player.mp < s.mp) return fail('Nội lực không đủ');
+    player.mp -= s.mp;
+    this.cooldowns[id] = s.cooldown;
+    events.emit('skill', { id, name: s.name, element: player.element });
+    return true;
+  }
+
+  // 1. Liên Hoàn Tam Kiếm
+  combo(): void {
+    const { player } = this.ctx, a = player.attack;
+    if (a) { this.queued = true; return; }
+    this.startCombo(this.comboTimer > 0 ? this.comboIndex : 0);
+  }
+  private startCombo(i: number): void {
+    const { player } = this.ctx, def = PLAYER_COMBO[i];
+    this.queued = false;
+    player.aimAssist(4.6);
+    player.startAttack(def, player.attackSpeed);
+    this.comboIndex = (i + 1) % PLAYER_COMBO.length;
+    this.comboTimer = 0.95;
+    this.ctx.sound(i === 2 ? 'slashHeavy' : 'slash', player.pos, 0.9, i);
+    if (i === 2) this.ctx.events.emit('skill', { id: 'combo', name: SKILLS.combo.name, element: player.element });
+  }
+  tryChain(): void {
+    const { player } = this.ctx, a = player.attack;
+    if (!this.queued || !a || a.phase !== 'recovery' || !a.def.id.startsWith('combo')) return;
+    if (a.def.id === 'combo3' && a.t < a.windup + a.active + a.recovery * 0.55) return;
+    player.attack = null;
+    this.startCombo(this.comboIndex);
+  }
+  clearQueue(): void { this.queued = false; }
+
+  // 2. Kiếm Khí Tung Hoành
+  wave(): boolean {
+    if (!this.pay('wave')) return false;
+    const { player } = this.ctx;
+    player.aimAssist(16);
+    player.beginCast(0.52);
+    player.rig.play('waveCast', 0.16, 0.12, 0.24);
+    player.rig.setGlow(3);
+    this.waveDelay = 0.17;
+    return true;
+  }
+  private releaseWave(): void {
+    const { player, projectiles, vfx, cam } = this.ctx;
+    const from = new THREE.Vector3(player.pos.x + Math.sin(player.yaw) * 0.8, player.pos.y + 1.05, player.pos.z + Math.cos(player.yaw) * 0.8);
+    projectiles.fire({ type: 'crescent', src: player, from, yaw: player.yaw, speed: WAVE.speed, life: WAVE.life, radius: WAVE.radius, spec: WAVE_SPEC, mul: WAVE.damage * this.power(), color: JADE_HOT });
+    vfx.flashLight(from.x, from.y, from.z, JADE, 50);
+    vfx.dust(from.x, player.pos.y, from.z, 10, 2.2, DUSTY, 0.3);
+    this.ctx.sound('wave');
+    cam.shake(0.24);
+    cam.kick(4);
+    player.rig.setGlow(0);
+  }
+
+  // 3. Lăng Ba Vi Bộ
+  startDash(yaw: number): boolean {
+    if (!this.pay('dash')) return false;
+    const { player, vfx, engine, cam } = this.ctx;
+    player.cancelAttack();
+    player.invuln = Math.max(player.invuln, DASH.iframes);
+    player.yaw = yaw;
+    player.rig.playFor('dash', DASH.time + 0.16);
+    this.dash = { t: 0, yaw, hit: new Set(), moved: 0, ghostT: 0 };
+    vfx.ghost(player.rig, JADE, 0.6);
+    vfx.dust(player.pos.x, player.pos.y, player.pos.z, 8, 1.6, DUSTY, 0.3);
+    this.ctx.sound('dash');
+    engine.rushBlur(0.9);
+    cam.kick(9);
+    return true;
+  }
+  private tickDash(dt: number): void {
+    const d = this.dash;
+    if (!d) return;
+    const { player, vfx, enemies, combat } = this.ctx;
+    d.t += dt;
+    const k = clamp01(d.t / DASH.time), want = DASH.distance * (1 - (1 - k) ** 2), step = want - d.moved;
+    d.moved = want;
+    const x0 = player.pos.x, z0 = player.pos.z;
+    // Xuyên qua kẻ địch, nhưng vẫn bị tường và mép vực chặn lại
+    player.moveBy(Math.sin(d.yaw) * step, Math.cos(d.yaw) * step);
+    for (const e of [...enemies]) {
+      if (!e.alive || d.hit.has(e) || distToSegment(e.pos.x, e.pos.z, x0, z0, player.pos.x, player.pos.z) > DASH.width * 0.5 + e.radius) continue;
+      d.hit.add(e);
+      combat.strike(player, e, DASH_SPEC, DASH.damage * this.power(), e.center(new THREE.Vector3()));
+    }
+    d.ghostT -= dt;
+    if (d.ghostT <= 0) { d.ghostT = 0.032; vfx.ghost(player.rig, JADE, 0.5); }
+    vfx.aura(player.pos, JADE, 2, 0.35, false);
+    if (k >= 1) this.dash = null;
+  }
+
+  // 4. Vạn Kiếm Quy Tông
+  swords(): boolean {
+    if (!this.pay('swords')) return false;
+    const { player, engine, swordDrops, cam, world } = this.ctx;
+    player.cancelAttack();
+    player.beginCast(SWORDS.orbitTime + 0.35, true);
+    player.rig.play('summon', SWORDS.orbitTime * 0.7, SWORDS.orbitTime * 0.45, 0.4);
+    const ids: number[] = [];
+    for (let i = 0; i < SWORDS.count; i++) ids.push(swordDrops.hold(JADE_HOT));
+    this.orbit = { t: 0, ids, launched: 0 };
+    this.ctx.sound('summon');
+    this.ctx.sound('thunder', undefined, 0.75);
+    world.flash(1.1);
+    engine.slowMotion(0.25, 0.6);
+    cam.kick(12);
+    return true;
+  }
+  private tickOrbit(dt: number): void {
+    const o = this.orbit;
+    if (!o) return;
+    const { player, swordDrops, vfx } = this.ctx;
+    o.t += dt;
+    // Hai nhịp: linh kiếm hiện ra xoay quanh thân, rồi mới vút lên trời trước khi giáng xuống
+    const n = o.ids.length, k = o.t / SWORDS.orbitTime, open = 1 - (1 - clamp01(k / 0.3)) ** 3, up = clamp01((k - 0.72) / 0.28) ** 2;
+    for (let i = o.launched; i < n; i++) {
+      const a = (i / n) * TAU + o.t * 5, r = 0.5 + open * 1.15 + up * 0.9;
+      this.p.set(player.pos.x + Math.cos(a) * r, player.pos.y + 1.15 + up * 4.5 + Math.sin(o.t * 4 + i) * 0.08, player.pos.z + Math.sin(a) * r);
+      this.q.set(Math.cos(a) * 0.3 * (1 - up), 1, Math.sin(a) * 0.3 * (1 - up));
+      swordDrops.pose(o.ids[i], this.p, this.q, 0.2 + 0.8 * open);
+    }
+    if (Math.random() < 0.7) vfx.aura(player.pos, JADE, 2, 2, true);
+    while (o.launched < n && o.t >= SWORDS.orbitTime + o.launched * SWORDS.interval) this.launch(o.ids[o.launched++]);
+    if (o.launched >= n) this.orbit = null;
+  }
+  private launch(id: number): void {
+    const { player, enemies, swordDrops, collision, combat, vfx, cam } = this.ctx;
+    const near = enemies.filter((e) => e.alive && e.distTo(player.pos) < SWORDS.searchRadius);
+    const lock = this.ctx.lockTarget;
+    const t = lock && lock.alive && Math.random() < 0.55 ? lock : near.length ? near[Math.floor(Math.random() * near.length)] : null;
+    const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * (t ? SWORDS.scatter : 4.5);
+    const cx = t ? t.pos.x : player.pos.x + Math.sin(player.yaw) * 5, cz = t ? t.pos.z : player.pos.z + Math.cos(player.yaw) * 5;
+    const to = new THREE.Vector3(cx + Math.cos(a) * r, 0, cz + Math.sin(a) * r);
+    to.y = collision.heightAt(to.x, to.z);
+    const from = new THREE.Vector3(to.x + (player.pos.x - to.x) * 0.25, to.y + 11, to.z + (player.pos.z - to.z) * 0.25);
+    const mul = SWORDS.damage * this.power();
+    swordDrops.drop(id, from, to, 0.02, SWORDS.fallTime, JADE_HOT, (p) => {
+      vfx.ring(p.x, p.y, p.z, SWORDS.impactRadius, JADE, 0.42);
+      vfx.sparks(p, JADE, 10, 6);
+      vfx.flashLight(p.x, p.y + 0.6, p.z, JADE, 42);
+      this.ctx.sound('swordFall', p);
+      cam.shake(0.2);
+      combat.blast(player, p.x, p.z, SWORDS.impactRadius, RAIN_SPEC, mul);
+    });
+  }
+
+  update(dt: number): void {
+    for (const id of SKILL_IDS) this.cooldowns[id] = Math.max(0, this.cooldowns[id] - dt);
+    this.comboTimer = Math.max(0, this.comboTimer - dt);
+    if (this.waveDelay > 0) { this.waveDelay -= dt; if (this.waveDelay <= 0) { this.waveDelay = -1; if (this.ctx.player.alive) this.releaseWave(); } }
+    this.tickDash(dt);
+    this.tickOrbit(dt);
+  }
+  /** Bị đánh gãy giữa lúc vận công thì kiếm khí chưa phóng sẽ tan. */
+  interrupt(): void { this.waveDelay = -1; this.queued = false; }
+  elementColor(): number { return ELEMENT_INFO[this.ctx.player.element].color; }
+}
+const DUSTY = new THREE.Color(0.4, 0.42, 0.36);
