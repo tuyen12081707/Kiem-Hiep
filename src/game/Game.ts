@@ -11,10 +11,12 @@ import { CameraRig } from '../engine/CameraRig';
 import { GameEngine } from '../engine/GameEngine';
 import { InputManager } from '../engine/InputManager';
 import { newProgress, type Progress, type Settings } from '../engine/SaveStore';
+import { defaultAvatar, type Avatar } from '../entities/Avatar';
 import { createEnemy, type Enemy } from '../entities/EnemyFactory';
 import { Player } from '../entities/Player';
 import { SpiritStones } from '../entities/SpiritStones';
 import { SwordDrops } from '../fx/SwordDrops';
+import { U } from '../engine/materials';
 import { JADE, VfxSystem } from '../fx/VfxSystem';
 import { UIManager } from '../ui/UIManager';
 import type { Encounter } from '../world/Area';
@@ -23,7 +25,7 @@ import { WorldBuilder } from '../world/WorldBuilder';
 import type { GameContext, GameEvents } from './context';
 import { Encounters } from './Encounters';
 
-export type GameState = 'loading' | 'title' | 'playing' | 'paused' | 'cultivate' | 'dead' | 'ending' | 'victory';
+export type GameState = 'loading' | 'title' | 'avatar' | 'playing' | 'paused' | 'cultivate' | 'dead' | 'ending' | 'victory';
 const AREA_NAMES: Record<AreaId, string> = { bamboo: 'Rừng Trúc Thanh Phong', temple: 'Cổ Tự Hoang Phế', huashan: 'Đỉnh Hoa Sơn' };
 const K = (k: string): string => `<kbd>${k}</kbd>`;
 
@@ -50,6 +52,9 @@ export class Game implements GameContext {
   private progress: Progress = newProgress();
   private settings: Settings;
   private titleAngle = 0.9;
+  private readonly avatarView = { yaw: 0, close: true, k: 1 };
+  private avatarNew = true;
+  private pendingAvatar: { a: Avatar; faceOnly: boolean } | null = null;
   private timer = 0;
   private lockLostAt = -1e9;
   private readonly hinted = new Set<string>();
@@ -71,7 +76,8 @@ export class Game implements GameContext {
     this.stones = new SpiritStones(this);
     this.encounters = new Encounters(this);
     this.ui = new UIManager(uiEl, {
-      start: () => this.begin(newProgress()),
+      start: () => this.openAvatar(true), editAvatar: () => this.openAvatar(false),
+      avatar: { change: (a, faceOnly) => this.previewAvatar(a, faceOnly), done: (a) => this.finishAvatar(a), cancel: () => this.closeAvatar(), view: (v) => { this.avatarView.yaw += v.yaw ?? 0; if (v.close !== undefined) this.avatarView.close = v.close; } },
       continueGame: () => this.begin(this.input.loadProgress() ?? newProgress()),
       newJourney: () => this.begin({ ...this.snapshot(), area: 'bamboo', cleared: [], finished: false }),
       resume: () => this.resume(), toTitle: () => void this.toTitle(), respawn: () => void this.respawn(),
@@ -87,7 +93,7 @@ export class Game implements GameContext {
 
   async boot(): Promise<void> {
     this.ui.setFade(true, 'Đang mài kiếm...');
-    this.engine.start({ fixed: (dt) => this.fixed(dt), frame: (dt, a) => this.frame(dt, a) });
+    this.engine.start({ fixed: (dt) => this.fixed(dt), frame: (dt, a) => this.frame(dt, a), breakFreeze: () => this.state === 'playing' && this.player.alive && (this.input.peek('jump') || this.input.peek('dodge') || this.input.peek('guard')) });
     await Promise.all([document.fonts.ready, this.warmUp()]);
     this.enterTitle();
   }
@@ -121,6 +127,42 @@ export class Game implements GameContext {
     this.ui.hideScreens();
     this.world.load('title');
     await this.engine.warmUp();
+    this.enterTitle();
+  }
+  // ───────────── Dung mạo ─────────────
+  private openAvatar(fresh: boolean): void {
+    if (this.state !== 'title') return;
+    const save = this.input.loadProgress();
+    this.avatarNew = fresh || !save;
+    this.state = 'avatar';
+    const a = save?.avatar ?? defaultAvatar();
+    U.uNear.value = 0.05;
+    this.player.setAvatar(a);
+    this.player.place(AVATAR_SPOT.x, AVATAR_SPOT.z, AVATAR_SPOT.yaw);
+    this.player.pos.y = this.player.prev.y = this.collision.heightAt(AVATAR_SPOT.x, AVATAR_SPOT.z);
+    this.player.rig.stop(0.01);
+    this.player.rig.setVisible(true);
+    this.avatarView.yaw = 0;
+    this.avatarView.k = 1;
+    this.ui.openAvatar(a, this.avatarNew ? 'Nhập giang hồ' : 'Lưu dung mạo');
+  }
+  private previewAvatar(a: Avatar, faceOnly: boolean): void {
+    // Gộp nhiều thay đổi trong cùng một khung hình
+    this.pendingAvatar = { a, faceOnly: faceOnly && (this.pendingAvatar?.faceOnly ?? true) };
+  }
+  private closeAvatar(): void {
+    if (this.state !== 'avatar') return;
+    this.pendingAvatar = null;
+    U.uNear.value = NEAR_FADE;
+    this.enterTitle();
+  }
+  private finishAvatar(a: Avatar): void {
+    if (this.state !== 'avatar') return;
+    this.pendingAvatar = null;
+    U.uNear.value = NEAR_FADE;
+    if (this.avatarNew) { this.begin({ ...newProgress(), avatar: a }); return; }
+    const save = this.input.loadProgress();
+    if (save) this.input.saveProgress({ ...save, avatar: a });
     this.enterTitle();
   }
   private begin(p: Progress): void {
@@ -164,6 +206,7 @@ export class Game implements GameContext {
     this.spawnPlayer();
     this.encounters.setup(a.encounters, new Set(this.progress.cleared));
     this.updatePortal();
+    this.vfx.prepareGhosts(this.player.rig);
     await this.engine.warmUp();
     this.save();
     this.ui.showHud(true);
@@ -309,6 +352,7 @@ export class Game implements GameContext {
       if (this.state === 'playing') this.pause();
       else if (this.state === 'paused') this.resume();
       else if (this.state === 'cultivate') this.closeCultivate();
+      else if (this.state === 'avatar') this.closeAvatar();
       else if (this.state === 'title' && ui.helpOpen) ui.hidePause();
     };
     this.world.onThunder = (d) => { const wait = d * 6; setTimeout(() => { if (this.state !== 'paused') this.audio.play('thunder', Math.max(0.12, 0.62 - d / 420)); }, wait); };
@@ -333,6 +377,7 @@ export class Game implements GameContext {
   private onEngaged(e: Encounter): void {
     if (e.boss) { this.audio.play('gong'); const b = this.encounters.boss; if (b) { this.ui.areaBanner(b.def.name, b.def.title ?? '', true); this.ui.objective(`Đánh bại ${b.def.name}`); this.lockTarget = b; } this.save(); }
     if (e.id === 'bamboo:0') this.hint('guard', `Giữ ${K('Chuột phải')} để đỡ. Nhấn đúng lúc kiếm chạm để <b>gạt</b> và làm địch vỡ thế.<br>${K('Tab')} khóa mục tiêu.`, 14);
+    if (e.id === 'bamboo:2' || e.id === 'temple:0') this.hint('moves', `Kết hợp hướng để ra biến chiêu: ${K('S')} ${K('Q')} lộn ngược phóng kiếm khí, ${K('W')} ${K('Q')} đâm phá thế, ${K('A')} ${K('Q')} xoay kiếm.<br>Nhấn ${K('Space')} giữa lúc chém để bay lên, rồi ${K('Chuột trái')} cắm kiếm xuống. Xem đủ ở bảng Tạm Dừng.`, 16);
     if (e.id === 'bamboo:1') this.hint('element', `Mỗi kẻ địch mang một hệ, ghi cạnh thanh máu. Phím ${K('1')} đến ${K('5')} đổi kiếm ý để khắc hệ, sát thương tăng một nửa.<br>Kim khắc Mộc, Mộc khắc Thổ, Thổ khắc Thủy, Thủy khắc Hỏa, Hỏa khắc Kim.`, 16);
   }
   private onCleared(e: Encounter): void {
@@ -397,6 +442,7 @@ export class Game implements GameContext {
 
   // ───────────── Vòng lặp ─────────────
   private fixed(dt: number): void {
+    if (this.state === 'avatar') { this.player.savePrev(); this.player.poseRig(dt); return; }
     if (this.state === 'title' || this.state === 'loading' || this.state === 'victory') return;
     this.player.savePrev();
     for (const e of this.enemies) e.savePrev();
@@ -454,6 +500,19 @@ export class Game implements GameContext {
       if (cam.fov !== 50) { cam.fov = 50; cam.updateProjectionMatrix(); }
       this.world.update(dt, ORIGIN, cam.position);
       this.engine.focusShadow(0, 0, 0);
+    } else if (this.state === 'avatar') {
+      if (this.pendingAvatar) { this.player.setAvatar(this.pendingAvatar.a, this.pendingAvatar.faceOnly); this.pendingAvatar = null; }
+      const v = this.avatarView, p = this.player;
+      v.k = damp(v.k, v.close ? 1 : 0, 6, dt);
+      p.yaw = p.prevYaw = AVATAR_SPOT.yaw + v.yaw;
+      p.interpolate(1, dt);
+      // Máy quay chân dung: cận mặt khi nặn mặt, lùi toàn thân khi chọn y phục. Nhân vật nằm nửa phải, bảng chỉnh ở nửa trái
+      const wide = Math.min(1, cam.aspect / 1.6), d = (4.1 - 2.95 * v.k) / wide, y = 0.98 + 0.63 * v.k, side = (0.24 * d * wide), s = Math.sin(AVATAR_SPOT.yaw), c = Math.cos(AVATAR_SPOT.yaw);
+      cam.position.set(p.pos.x + s * d - c * side, p.pos.y + y + 0.04, p.pos.z + c * d + s * side);
+      cam.lookAt(p.pos.x - c * side, p.pos.y + y, p.pos.z + s * side);
+      if (cam.fov !== 30) { cam.fov = 30; cam.updateProjectionMatrix(); }
+      this.world.update(dt, p.pos, cam.position);
+      this.engine.focusShadow(p.pos.x, p.pos.y, p.pos.z);
     } else {
       this.player.interpolate(alpha, wdt);
       for (const e of this.enemies) e.interpolate(alpha, wdt);
@@ -495,3 +554,6 @@ export class Game implements GameContext {
   }
 }
 const ORIGIN = new THREE.Vector3();
+const NEAR_FADE = 2.6;
+/** Chỗ đứng khi tạo dung mạo, ngay trong cảnh màn hình chính. */
+const AVATAR_SPOT = { x: -0.35, z: -0.75, yaw: -2.9 };

@@ -6,6 +6,8 @@ export type Team = 'player' | 'enemy';
 export type AttackKind = 'normal' | 'heavy' | 'danger';
 export type AreaId = 'bamboo' | 'temple' | 'huashan';
 export type SkillId = 'combo' | 'wave' | 'dash' | 'swords';
+/** Biến chiêu: hướng di chuyển + phím, hoặc nối sau đòn khác. */
+export type MoveId = 'waveFwd' | 'waveBack' | 'waveSide' | 'dashBack' | 'comboWave' | 'airStrike' | 'dodgeStrike';
 export type UpgradeId = 'congLuc' | 'noiLuc' | 'hoiKhi' | 'thePhach';
 export type EnemyKind = 'bandit' | 'archer' | 'assassin' | 'ironPalm' | 'bloodSwordLord' | 'bloodClone';
 export type HitOutcome = 'hit' | 'block' | 'parry' | 'evade' | 'guardBreak' | 'immune';
@@ -15,6 +17,7 @@ export type ClipName =
   | 'slash1' | 'slash2' | 'slash3' | 'waveCast' | 'dash' | 'dodge' | 'summon' | 'execute'
   | 'parry' | 'hurt' | 'broken' | 'death' | 'drink' | 'meditate' | 'roar'
   | 'chop' | 'sweep' | 'thrust' | 'bowShot' | 'stab' | 'doubleStab'
+  | 'backflip' | 'plunge' | 'retreat'
   | 'palmLeft' | 'palmRight' | 'slam' | 'leapSlam' | 'spin';
 
 export interface ProjectileSpec {

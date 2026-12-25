@@ -11,10 +11,12 @@ import '@fontsource/philosopher/vietnamese-400.css';
 import '@fontsource/philosopher/vietnamese-700.css';
 import './style.css';
 import * as THREE from 'three';
-import { COUNTERS, ELEMENTS, ELEMENT_INFO, REALMS, SKILLS, SKILL_IDS, UPGRADES, UPGRADE_IDS, upgradeCost } from '../core/balance';
+import { COUNTERS, ELEMENTS, ELEMENT_INFO, MOVES, MOVE_IDS, REALMS, SKILLS, SKILL_IDS, UPGRADES, UPGRADE_IDS, upgradeCost } from '../core/balance';
 import type { SkillId, UpgradeId } from '../core/types';
 import type { SkillSystem } from '../combat/SkillSystem';
 import type { Progress, Settings } from '../engine/SaveStore';
+import type { Avatar } from '../entities/Avatar';
+import { AvatarPanel, type AvatarCallbacks } from './AvatarPanel';
 import type { Actor } from '../entities/Actor';
 import type { Enemy } from '../entities/EnemyFactory';
 import type { Player } from '../entities/Player';
@@ -22,7 +24,7 @@ import type { GameEvents } from '../game/context';
 import { BRUSH, SKILL_ICONS, STONE_ICON } from './icons';
 
 export interface UICallbacks {
-  start(): void; resume(): void; continueGame(): void; toTitle(): void; respawn(): void; closeCultivate(): void; newJourney(): void;
+  start(): void; editAvatar(): void; avatar: AvatarCallbacks; resume(): void; continueGame(): void; toTitle(): void; respawn(): void; closeCultivate(): void; newJourney(): void;
   buy(id: UpgradeId): void; learn(id: SkillId): void; breakthrough(): void; settings(s: Settings): void; click(): void;
 }
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] => {
@@ -33,10 +35,12 @@ const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): 
 };
 const time = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const KEYS: [string, string][] = [
-  ['W A S D', 'Di chuyển (giữ Shift để chạy nhanh)'], ['Chuột trái', 'Liên Hoàn Tam Kiếm, và Phá Thế khi địch gãy thế'], ['Chuột phải / V', 'Giữ để đỡ, nhấn đúng nhịp để gạt'], ['Shift', 'Né tránh'], ['Space', 'Khinh công, nhấn hai lần để nhảy tiếp trên không'],
+  ['W A S D', 'Di chuyển (giữ Shift để chạy nhanh)'], ['Chuột trái', 'Liên Hoàn Tam Kiếm, và Phá Thế khi địch gãy thế'], ['Chuột phải / V', 'Giữ để đỡ, nhấn đúng nhịp để gạt'], ['Shift', 'Né tránh'], ['Space', 'Khinh công, nhấn hai lần để nhảy tiếp. Nhảy hoặc né cắt được động tác chém đang dở'],
   ['Q', SKILLS.wave.name], ['E', SKILLS.dash.name], ['R', SKILLS.swords.name], ['Tab / Chuột giữa', 'Khóa mục tiêu, lăn chuột hoặc X để đổi'], ['1 – 5', 'Đổi hệ kiếm ý: Kim, Mộc, Thủy, Hỏa, Thổ'], ['G', 'Uống linh tửu hồi máu'], ['F', 'Tương tác'], ['C', 'Tu luyện'], ['Esc / P', 'Tạm dừng'],
 ];
 
+/** Quá thời gian này không trúng thêm đòn thì đứt chuỗi. */
+const STREAK_TIME = 2.4;
 interface Floater { el: HTMLElement; pos: THREE.Vector3; t: number; dur: number; rise: number; actor: Actor | null }
 
 /** Toàn bộ giao diện DOM: title, HUD, tu luyện, tạm dừng, kết thúc. Không chứa luật chơi. */
@@ -48,6 +52,10 @@ export class UIManager {
   private readonly dead = h('section', 'screen dead hidden');
   private readonly win = h('section', 'screen win hidden');
   private readonly fade = h('div', 'fade');
+  private readonly avatar: AvatarPanel;
+  private streak = 0;
+  private streakDamage = 0;
+  private streakT = 0;
   private readonly els: Record<string, HTMLElement> = {};
   private readonly slots = {} as Record<SkillId, { box: HTMLElement; cd: HTMLElement; n: HTMLElement; was: number }>;
   private readonly foes: { root: HTMLElement; hp: HTMLElement; po: HTMLElement; em: HTMLElement }[] = [];
@@ -66,15 +74,17 @@ export class UIManager {
 
   constructor(root: HTMLElement, private readonly cb: UICallbacks, settings: Settings) {
     this.settings = { ...settings };
+    this.avatar = new AvatarPanel(cb.avatar);
     this.buildHud();
     this.buildPause();
-    root.append(this.hud, this.title, this.cult, this.pause, this.dead, this.win, this.fade);
+    root.append(this.hud, this.title, this.avatar.root, this.cult, this.pause, this.dead, this.win, this.fade);
     this.title.classList.add('hidden');
     root.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) this.cb.click(); });
   }
 
   // ───────────── Màn hình ─────────────
-  hideScreens(): void { for (const s of [this.title, this.cult, this.pause, this.dead, this.win]) s.classList.add('hidden'); }
+  hideScreens(): void { for (const s of [this.title, this.cult, this.pause, this.dead, this.win]) s.classList.add('hidden'); this.avatar.close(); }
+  openAvatar(a: Avatar, done: string): void { this.hideScreens(); this.avatar.open(a, done); }
   showHud(on: boolean): void { this.hud.classList.toggle('hidden', !on); }
   setFade(on: boolean, text = ''): void { this.fade.textContent = text; this.fade.classList.toggle('on', on); }
   private button(label: string, fn: () => void, cls = ''): HTMLButtonElement {
@@ -95,7 +105,7 @@ export class UIManager {
     });
     const cont = this.button(save ? `Tiếp Tục<small>${areaName}, cảnh giới ${REALMS[save.realm].name}, ${time(save.playTime)}</small>` : 'Tiếp Tục', () => this.cb.continueGame());
     cont.disabled = !save;
-    menu.append(...(save ? [cont, start] : [start, cont]), this.button('Khẩu Quyết & Thiết Lập', () => this.showPause('title')));
+    menu.append(...(save ? [cont, start] : [start, cont]), ...(save ? [this.button('Đổi Dung Mạo', () => this.cb.editAvatar())] : []), this.button('Khẩu Quyết & Thiết Lập', () => this.showPause('title')));
     this.title.append(menu);
     this.title.classList.remove('hidden');
   }
@@ -135,7 +145,10 @@ export class UIManager {
     this.els.pauseQuit = this.button('Lưu và về màn hình chính', () => this.cb.toTitle());
     menu.append(this.els.pauseBack, this.els.pauseQuit);
     left.append(sets, menu);
-    p.append(head, left, h('div', 'keys', KEYS.map(([k, t]) => `<div><kbd>${k}</kbd></div><span>${t}</span>`).join('')));
+    const list = (rows: [string, string][]): string => rows.map(([k, t]) => `<div><kbd>${k}</kbd></div><span>${t}</span>`).join('');
+    const book = h('div', 'book');
+    book.append(h('h3', '', 'Biến chiêu'), h('div', 'keys moves', list(MOVE_IDS.map((id) => [MOVES[id].input, `<b>${MOVES[id].name}</b> ${MOVES[id].desc}`]))), h('h3', '', 'Điều khiển'), h('div', 'keys', list(KEYS)));
+    p.append(head, left, book);
     this.pause.append(p);
   }
 
@@ -178,6 +191,11 @@ export class UIManager {
       }
       rows.append(row);
     }
+    rows.append(h('h3', '', 'Biến chiêu'));
+    for (const id of MOVE_IDS) {
+      const m = MOVES[id], own = p.skills.has(m.skill);
+      rows.append(h('div', `row move ${own ? '' : 'locked'}`, `<div><b>${m.name}</b> <kbd>${m.input}</kbd><p>${m.desc}${m.mp ? ` Tốn ${m.mp} nội lực.` : ''}</p></div><div class="own">${own ? 'Dùng được' : `Cần ${SKILLS[m.skill].name}`}</div>`));
+    }
     panel.append(head, realm, rows, this.button('Đóng (C)', () => this.cb.closeCultivate(), 'close'));
     const scroll = this.cult.firstElementChild?.scrollTop ?? 0;
     this.cult.replaceChildren(panel);
@@ -212,7 +230,7 @@ export class UIManager {
       <div class="posture" data-e="posture"><i data-e="postureFill"></i></div>
       <div class="slots" data-e="slots"></div><div class="elems" data-e="elems"></div>
       <div class="prompt hidden" data-e="prompt"></div><div class="hint hidden" data-e="hint"></div><div class="notice hidden" data-e="notice"></div>
-      <div class="callout hidden" data-e="callout"></div><div class="area hidden" data-e="area"></div><div class="world lock hidden" data-e="lock"></div>`;
+      <div class="streak hidden" data-e="streak"></div><div class="callout hidden" data-e="callout"></div><div class="area hidden" data-e="area"></div><div class="world lock hidden" data-e="lock"></div>`;
     for (const x of this.hud.querySelectorAll<HTMLElement>('[data-e]')) e[x.dataset.e as string] = x;
     for (const id of SKILL_IDS) {
       const w = h('div', 'slotw'), box = h('div', 'slot', SKILL_ICONS[id]), cd = h('div', 'cd'), n = h('div', 'n');
@@ -315,6 +333,7 @@ export class UIManager {
       this.placeAt(f.el, this.v.clone(), cam);
       if (!f.actor) f.el.style.opacity = String(Math.min(1, (1 - f.t / f.dur) * 2.5));
     }
+    if (this.streakT > 0) { this.streakT -= dt; e.streak.style.setProperty('--t', String(Math.max(0, this.streakT / STREAK_TIME))); if (this.streakT <= 0) this.endStreak(); }
     this.fadeOut('calloutT', e.callout, dt, 0.35);
     this.fadeOut('areaT', e.area, dt, 0.9);
     if (this.pendingHint && this.areaT <= 0) { const q = this.pendingHint; this.pendingHint = null; this.hint(q.html, q.dur); }
@@ -334,6 +353,8 @@ export class UIManager {
     this.floaters.push({ el, pos, t: 0, dur, rise, actor });
   }
   damage(d: GameEvents['damage']): void {
+    if (d.toPlayer && (d.outcome === 'hit' || d.outcome === 'guardBreak')) this.endStreak();
+    else if (!d.toPlayer && d.outcome === 'hit') this.addStreak(d.amount);
     const p = d.pos.clone();
     p.x += (Math.random() - 0.5) * 0.5; p.y += 0.35;
     if (d.outcome === 'parry') return this.float('dmg word', 'Gạt!', p, 0.8, 0.7);
@@ -341,6 +362,18 @@ export class UIManager {
     if (d.outcome === 'evade') return this.float('dmg word', 'Né hoàn hảo', p, 0.8, 0.8);
     this.float(`dmg ${d.toPlayer ? 'me' : d.critical ? 'crit' : d.multiplier > 1 ? 'strong' : d.multiplier < 1 ? 'weak' : ''}`, String(d.amount), p, d.critical ? 1.1 : 0.75, 0.9);
   }
+  private addStreak(amount: number): void {
+    this.streak++;
+    this.streakDamage += amount;
+    this.streakT = STREAK_TIME;
+    if (this.streak < 2) return;
+    const s = this.els.streak, rank = this.streak >= 30 ? 'Xuất Thần Nhập Hóa' : this.streak >= 18 ? 'Hành Vân Lưu Thủy' : this.streak >= 9 ? 'Kiếm Ý Liên Miên' : 'Liên kích';
+    s.innerHTML = `<b>${this.streak}</b><span>${rank}<small>${this.streakDamage} sát thương</small></span><i></i>`;
+    s.classList.remove('hidden', 'pop');
+    void s.offsetWidth;
+    s.classList.add('pop');
+  }
+  private endStreak(): void { this.streak = this.streakDamage = this.streakT = 0; this.els.streak.classList.add('hidden'); }
   /** Chữ NGUY đỏ rực bám trên đầu kẻ địch sắp tung đòn không thể đỡ. */
   danger(actor: Actor): void { this.float('nguy', 'NGUY', new THREE.Vector3(), 0.95, 0, actor); }
   callout(name: string, boss: boolean): void {
@@ -365,6 +398,7 @@ export class UIManager {
   areaBanner(name: string, sub: string, boss = false): void { this.els.area.className = `area${boss ? ' duel' : ''}`; this.els.area.innerHTML = `<h2>${name}</h2><p>${sub}</p>`; this.areaT = boss ? 2.6 : 4; }
   bumpStones(): void { const p = this.els.purse; p.classList.remove('bump'); void p.offsetWidth; p.classList.add('bump'); }
   clearTransient(): void {
+    this.endStreak();
     for (const f of this.floaters) f.el.remove();
     this.floaters.length = 0;
     this.pendingHint = null;

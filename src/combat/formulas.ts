@@ -1,6 +1,6 @@
-import { COMBAT, COUNTERS } from '../core/balance';
+import { COMBAT, COUNTERS, MOVE } from '../core/balance';
 import { clamp, clamp01, wrapAngle } from '../core/math';
-import type { AttackKind, Element, HitOutcome } from '../core/types';
+import type { AttackKind, Element, HitOutcome, MoveId } from '../core/types';
 
 /** Logic chiến đấu thuần: không đụng Three.js hay DOM, có unit test trong tests/. */
 
@@ -70,3 +70,16 @@ export function sweptBladeHits(a0: V3, b0: V3, a1: V3, b1: V3, bladeRadius: numb
   }
   return false;
 }
+
+export interface MoveInput { key: 'wave' | 'dash' | 'attack'; forward: number; side: number; airborne: boolean; dodging: boolean; comboHits: number }
+/** Chọn biến chiêu theo hướng đang giữ và trạng thái. null = dùng chiêu gốc. */
+export function pickMove(i: MoveInput): MoveId | null {
+  if (i.key === 'attack') return i.airborne ? 'airStrike' : i.dodging ? 'dodgeStrike' : null;
+  if (i.key === 'dash') return i.forward < 0 ? 'dashBack' : null;
+  // Lùi luôn ưu tiên để thoát hiểm được cả khi đang giữa liên hoàn
+  if (i.forward < 0) return 'waveBack';
+  if (i.comboHits >= MOVE.comboNeed) return 'comboWave';
+  return i.forward > 0 ? 'waveFwd' : i.side !== 0 ? 'waveSide' : null;
+}
+/** Được cắt đòn đang ra chưa: luôn được ở pha chuẩn bị và thu chiêu, pha vung chỉ khi đã trúng. */
+export const canCancelAttack = (phase: 'windup' | 'active' | 'recovery' | null, landed: boolean): boolean => phase !== 'active' || landed;

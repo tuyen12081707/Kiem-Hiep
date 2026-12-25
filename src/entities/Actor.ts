@@ -28,7 +28,7 @@ export abstract class Actor {
   readonly renderPos = new THREE.Vector3();
   /** Xung lực đẩy lùi, tắt dần. */
   readonly push = new THREE.Vector3();
-  readonly rig: CharacterRig;
+  rig: CharacterRig;
   readonly trail: SlashTrail;
   readonly blades: Record<'R' | 'L', BladeSample> = {
     R: { b0: new THREE.Vector3(), t0: new THREE.Vector3(), b1: new THREE.Vector3(), t1: new THREE.Vector3() },
@@ -53,10 +53,23 @@ export abstract class Actor {
   constructor(protected readonly ctx: GameContext, style: RigStyle, readonly team: Team, readonly radius: number, readonly height: number, trailColor: THREE.Color) {
     this.rig = new CharacterRig(style);
     this.trail = new SlashTrail(trailColor);
-    this.rig.addTo(ctx.engine.scene);
+    this.mountRig();
     ctx.engine.scene.add(this.trail.mesh);
+  }
+  /** Thay ngoại hình tại chỗ. Dựng rig mới trước khi hủy rig cũ để shader không phải compile lại. */
+  protected replaceRig(next: CharacterRig): void {
+    const old = this.rig;
+    this.rig = next;
+    this.mountRig();
+    this.ctx.vfx.releaseGhosts();
+    old.dispose();
+    this.syncRig();
+    for (const c of next.cloths) c.reset();
+  }
+  private mountRig(): void {
+    this.rig.addTo(this.ctx.engine.scene);
     this.rig.onFootstep = (side, speed) => {
-      this.ctx.sound('step', this.pos, team === 'player' ? 0.7 : 0.4, side > 0 ? 1 : 0);
+      this.ctx.sound('step', this.pos, this.team === 'player' ? 0.7 : 0.4, side > 0 ? 1 : 0);
       if (speed > 3.4) {
         const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
         this.ctx.vfx.dust(this.pos.x + c * side * 0.1 - s * 0.1, this.pos.y, this.pos.z - s * side * 0.1 - c * 0.1, speed > 7 ? 4 : 2, 0.5, DUST, 0.2);
@@ -186,6 +199,7 @@ export abstract class Actor {
     this.renderPos.lerpVectors(this.prev, this.pos, alpha);
     this.rig.root.position.copy(this.renderPos);
     this.rig.root.rotation.y = lerpAngle(this.prevYaw, this.yaw, alpha);
+    if (dt > 0) this.rig.interpolatePose(alpha);
     this.rig.offsetCloth(this.renderPos.x - this.pos.x, this.renderPos.y - this.pos.y, this.renderPos.z - this.pos.z);
     this.trail.update(dt);
   }

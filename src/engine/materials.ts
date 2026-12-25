@@ -13,6 +13,8 @@ export const U = {
   uFogShape: { value: new THREE.Vector4(0, 0.35, 1, 0.8) },
   uSunDir: { value: new THREE.Vector3(0.4, 0.7, 0.2).normalize() },
   uSunGlow: { value: new THREE.Color(0xffd9a0) },
+  /** Nhân vật gần camera hơn khoảng này (m) thì mờ dần để không che tầm nhìn. */
+  uNear: { value: 2.6 },
 };
 
 export const NOISE_GLSL = /* glsl */ `
@@ -50,14 +52,21 @@ vec2 windBend(vec2 base,float h,float ph){
 }
 `;
 
-export type SurfaceKind = 'plain' | 'forest' | 'rock' | 'paving' | 'wood' | 'roof' | 'bamboo' | 'cloth' | 'cliff' | 'metal';
+export type SurfaceKind = 'plain' | 'forest' | 'rock' | 'paving' | 'wood' | 'roof' | 'bamboo' | 'cloth' | 'cliff' | 'metal' | 'skin' | 'hair' | 'eye';
 export type WindKind = 'none' | 'culm' | 'leaf' | 'grass';
 
 /** Mỗi loại bề mặt sửa albedo (c), roughness (r) và độ cao bump (h). */
 const SURFACES: Record<SurfaceKind, string> = {
   plain: '',
-  cloth: `float w=sin(vOPos.x*190.)*sin(vOPos.y*190.+vOPos.z*120.); float f=fbm3(vOPos*vec3(9.,3.,9.));
-    c*=.82+.36*f; h=w*.0006+f*.006; r=clamp(r+.1*f,0.,1.);`,
+  cloth: `float w=sin(vOPos.x*190.)*sin(vOPos.y*190.+vOPos.z*120.)*smoothstep(.8,.2,length(fwidth(vOPos))*190.); float f=fbm3(vOPos*vec3(9.,3.,9.));
+    c*=.82+.36*f; h=f*.006; r=clamp(r+.1*f,0.,1.);`,
+  // Da: hồng ấm ở rìa để giả tán xạ dưới da
+  skin: `float f=fbm3(vOPos*26.); c*=.965+.07*f; r=clamp(r+.10*(f-.5),.05,1.); float nv0=saturate(dot(normalize(vNormal),normalize(vViewPosition))); c=mix(c*vec3(1.08,.82,.74),c,smoothstep(.0,.62,nv0));`,
+  hair: `float f=vn2(vec2(vUvR.x*170.,vUvR.y*5.)), g=vn2(vec2(vUvR.x*60.+4.,vUvR.y*3.)); c*=.55+.55*f+.45*g; r=clamp(r-.12*f+.1*g,.2,1.); h=(f+g)*.0005;`,
+  eye: `vec2 q=vec2(vUvR.x-.5,.5-vUvR.y)*2.; float d=length(q), a=atan(q.y,q.x); vec3 ir=c*(.5+1.15*smoothstep(.16,.5,d))*(.72+.5*vn2(vec2(a*11.,d*5.)));
+    ir=mix(ir,c*.18,smoothstep(.50,.60,d)); ir=mix(vec3(.006),ir,smoothstep(.20,.25,d)); ir+=c*1.6*smoothstep(.25,-.55,q.y)*smoothstep(.62,.35,d);
+    vec3 sc=vec3(.80,.77,.74)*mix(1.,.72,smoothstep(.6,1.05,d)); c=mix(ir,sc,smoothstep(.585,.64,d)); c*=mix(.42,1.,smoothstep(.62,.1,q.y));
+    c+=1.5*smoothstep(.15,.10,length(q-vec2(-.20,.24)))+.55*smoothstep(.08,.04,length(q-vec2(.22,-.20)));`,
   metal: `float f=vn3(vOPos*vec3(60.,8.,60.)); c*=.9+.2*f; r=clamp(r+.18*(f-.4),.05,1.); h=f*.0008;`,
   forest: `float f=fbm2(vWPos.xz*.7), g=fbm2(vWPos.xz*3.7+9.), k=vn2(vWPos.xz*21.);
     float path=clamp(vColor.r,0.,1.); path=smoothstep(.25,.75,path+(f-.45)*.7);
@@ -147,9 +156,9 @@ function applyPatch(mat: THREE.Material, o: PatchOptions, depthOnly: boolean): v
     shader.vertexShader = vertexPatch(shader.vertexShader, wind, depthOnly);
     const discard = `
       ${o.dissolve ? `float dn_=vn3(vOPos*vec3(17.,17.,17.)); if(uDissolve>0.001 && mix(h12(gl_FragCoord.xy),dn_,.5)*.98+.01<uDissolve) discard;` : ''}
-      ${o.nearFade && !depthOnly ? `float nf_=smoothstep(1.2,4.2,distance(vWPos,cameraPosition)); if(nf_<.995 && h12(gl_FragCoord.xy)>nf_) discard;` : ''}`;
+      ${o.nearFade && !depthOnly ? `float nf_=smoothstep(uNear*.3,uNear,distance(vWPos,cameraPosition)); if(nf_<.995 && h12(gl_FragCoord.xy)>nf_) discard;` : ''}`;
     let f = shader.fragmentShader.replace('#include <common>', `#include <common>
-      uniform float uTime; varying vec3 vWPos; varying vec3 vOPos; uniform float uDissolve;
+      uniform float uTime; varying vec3 vWPos; varying vec3 vOPos; uniform float uDissolve,uNear;
       ${depthOnly ? '' : 'varying vec3 vWNormal; varying vec2 vUvR; uniform float uMoss,uTile,uRimPower,uTrans; uniform vec3 uRim,uFlash;'}
       ${NOISE_GLSL} ${depthOnly ? '' : FOG_GLSL}`);
     if (depthOnly) {
@@ -188,11 +197,18 @@ export function depthFor(o: PatchOptions): THREE.MeshDepthMaterial {
 
 export const FX_VERTEX = /* glsl */ `
 varying vec2 vUv; varying vec3 vWPos; varying vec3 vN;
-void main(){ vUv=uv; vec4 w=vec4(position,1.);
+#ifdef USE_SKINNING
+#include <skinning_pars_vertex>
+#endif
+void main(){ vUv=uv; vec4 w=vec4(position,1.); vec3 nn=normal;
+  #ifdef USE_SKINNING
+    mat4 bm=skinWeight.x*getBoneMatrix(skinIndex.x)+skinWeight.y*getBoneMatrix(skinIndex.y)+skinWeight.z*getBoneMatrix(skinIndex.z)+skinWeight.w*getBoneMatrix(skinIndex.w);
+    w=bindMatrixInverse*bm*bindMatrix*w; nn=mat3(bindMatrixInverse)*mat3(bm)*nn;
+  #endif
   #ifdef USE_INSTANCING
     w=instanceMatrix*w;
   #endif
-  w=modelMatrix*w; vWPos=w.xyz; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`;
+  w=modelMatrix*w; vWPos=w.xyz; vN=normalize(mat3(modelMatrix)*nn); gl_Position=projectionMatrix*viewMatrix*w; }`;
 
 export function fxMaterial(fragment: string, uniforms: Record<string, THREE.IUniform> = {}, opts: THREE.ShaderMaterialParameters = {}): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

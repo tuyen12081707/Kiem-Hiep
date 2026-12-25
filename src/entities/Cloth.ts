@@ -3,6 +3,8 @@ import { U } from '../engine/materials';
 
 export interface ClothOptions { cols: number; rows: number; topWidth: number; bottomWidth: number; length: number; stiffness: number; gravity: number }
 
+/** Quãng vải được phép trễ sau thân mỗi tick, mét. Chạy thường khoảng 0,1. */
+const MAX_LAG = 0.07;
 /** Vải Verlet mô phỏng trong hệ tọa độ thế giới: áo choàng, dải lụa bay theo vận tốc di chuyển và gió. */
 export class Cloth {
   readonly mesh: THREE.Mesh;
@@ -67,6 +69,7 @@ export class Cloth {
     const { cols, rows, gravity, stiffness } = this.o;
     const { p, q } = this;
     this.anchorPoint(0, this.anchor);
+    this.carry();
     if (!this.ready || Math.hypot(p[0] - this.anchor.x, p[1] - this.anchor.y, p[2] - this.anchor.z) > 1.6) this.reset();
     const t = U.uTime.value, wind = U.uWind.value;
     const dt2 = dt * dt;
@@ -99,9 +102,30 @@ export class Cloth {
         if (p[i + 1] < groundY + 0.03) p[i + 1] = groundY + 0.03;
       }
     }
+    this.limitStretch();
     const g = this.mesh.geometry;
     g.attributes.position.needsUpdate = true;
     g.computeVertexNormals();
+  }
+  /** Lướt, lộn, rơi nhanh: cả tấm vải được kéo theo thân, chỉ chừa lại một phần trễ để còn bay. */
+  private carry(): void {
+    const { p, q, anchor } = this, dx = anchor.x - p[0], dy = anchor.y - p[1], dz = anchor.z - p[2], d = Math.hypot(dx, dy, dz);
+    if (!this.ready || d < MAX_LAG) return;
+    const k = 1 - MAX_LAG / d;
+    for (let i = 0; i < p.length; i += 3) { p[i] += dx * k; p[i + 1] += dy * k; p[i + 2] += dz * k; q[i] += dx * k; q[i + 1] += dy * k; q[i + 2] += dz * k; }
+  }
+  /** Chốt độ dài từ trên xuống: vải không bao giờ giãn thành dải dài, cũng không dựng ngược quá vai. */
+  private limitStretch(): void {
+    const { cols, rows } = this.o, { p, q } = this, max = this.restY * 1.06, top = this.anchor.y + 0.12;
+    for (let r = 1; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const j = (r * cols + c) * 3, i = j - cols * 3;
+      if (p[j + 1] > top) { p[j + 1] = top; q[j + 1] = top; }
+      const dx = p[j] - p[i], dy = p[j + 1] - p[i + 1], dz = p[j + 2] - p[i + 2], d = Math.hypot(dx, dy, dz);
+      if (d <= max) continue;
+      const k = max / d - 1;
+      p[j] += dx * k; p[j + 1] += dy * k; p[j + 2] += dz * k;
+      q[j] += dx * k; q[j + 1] += dy * k; q[j + 2] += dz * k;
+    }
   }
   private link(a: number, b: number, rest: number, aPinned: boolean, k: number): void {
     const p = this.p, i = a * 3, j = b * 3;

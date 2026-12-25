@@ -1,6 +1,6 @@
 # Thần Kiếm Lục (Legend of the Divine Blade)
 
-Game nhập vai hành động kiếm hiệp 3D chạy trên trình duyệt. Vite, Three.js 0.188, TypeScript strict. Toàn bộ hình ảnh và âm thanh sinh bằng code; file ngoài duy nhất là font chữ (`@fontsource`, đóng gói cùng bản build).
+Game nhập vai hành động kiếm hiệp 3D chạy trên trình duyệt. Vite, Three.js 0.188, TypeScript strict. Cảnh vật, hiệu ứng và âm thanh sinh bằng code. Nhân vật là GLB dựng bằng script Blender trong `tools/blender` (thân nền: Human Base Meshes của Blender Studio, giấy phép CC0), nằm ở `src/assets/models`. Font chữ lấy từ `@fontsource`.
 
 ## Lệnh
 
@@ -10,7 +10,11 @@ Game nhập vai hành động kiếm hiệp 3D chạy trên trình duyệt. Vite
 | `npm run dev` | Chạy bản phát triển |
 | `npm run build` | `tsc --noEmit` rồi `vite build` ra `dist/` |
 | `npm run preview` | Chạy thử bản `dist/` |
-| `npm test` | Vitest: công thức, bản lưu, va chạm (fuzz 3 khu vực), kinh tế |
+| `npm test` | Vitest: công thức, biến chiêu, dung mạo, bản lưu, va chạm (fuzz 3 khu vực), kinh tế |
+| `npm run harness` | Kiểm tra trong trình duyệt thật: nhân vật, biến chiêu, hủy chiêu, dung mạo, bot chơi trọn game, nhịp khung hình. Chạy riêng: `npm run harness combat fps`. Ảnh ra `artifacts/harness` |
+| `node tools/harness/live.mjs <url>` | Kiểm tra bản đã deploy: đủ GLB, tạo dung mạo, Tiếp Tục |
+| `npx firebase-tools deploy --only hosting` | Deploy `dist/`, chạy `npm run build` trước |
+| `npm run models` | Dựng lại nhân vật bằng Blender và nén. Cần tệp thân nền, xem đầu `tools/blender/build.sh` |
 
 Bản dev gắn `window.__game` để kiểm thử tự động đọc trạng thái. Bản build không có.
 
@@ -29,14 +33,18 @@ src/
     CameraRig.ts        Camera góc ba, lock-on, rung, tránh vật cản
     AudioSynth.ts       Web Audio: nhạc ngũ cung theo trạng thái, gió, hiệu ứng
     SaveStore.ts        Bản lưu có phiên bản và kiểm tra dữ liệu
+    ScenePass.ts        Vẽ cảnh có khử răng cưa, tách khỏi hậu kỳ
     materials.ts        PBR procedural, uniform chung U, sương, vật liệu hiệu ứng
   combat/
     formulas.ts         Hàm thuần: ngũ hành, sát thương, phân loại cú đánh, hitbox quét
     CombatSystem.ts     Hitbox/hurtbox, gạt, đỡ, thanh thế, phá thế
-    SkillSystem.ts      Bốn tuyệt kỹ
+    SkillSystem.ts      Bốn tuyệt kỹ, chuỗi liên hoàn
+    MoveSystem.ts       Bảy biến chiêu theo hướng hoặc nối đòn
     Projectiles.ts      Ám khí và kiếm khí
   entities/
-    CharacterRig.ts     Khung xương phân cấp    clips.ts      Tư thế theo khung khóa
+    CharacterModels.ts  Nạp GLB, xương, mốc khuôn mặt
+    Avatar.ts           Kiểu dữ liệu dung mạo, bảng màu, đọc an toàn    facePaint.ts  Vẽ mặt lên texture
+    CharacterRig.ts     Lưới có xương, vạt áo   clips.ts      Tư thế theo khung khóa
     Cloth.ts            Áo choàng Verlet        rigStyles.ts  Ngoại hình từng loại
     Actor.ts            Lớp nền: di chuyển, đòn đánh, thanh thế
     Player.ts EnemyFactory.ts SpiritStones.ts
@@ -49,7 +57,11 @@ src/
     Game.ts             Máy trạng thái, lock-on, tiến trình, nối sự kiện
     Encounters.ts       Kích hoạt trận, kết giới Boss, ghi nhận đã dọn
     context.ts          GameContext (hệ thống dùng chung) và GameEvents
-  ui/                   UIManager (DOM), style.css, icons.ts
+  ui/                   UIManager (DOM), AvatarPanel (màn Dung Mạo), style.css, icons.ts
+  assets/models/        GLB nhân vật, sinh bằng `npm run models`, không sửa tay
+tools/
+  blender/              Script dựng nhân vật và nén GLB
+  harness/              Kiểm tra tự động bằng Playwright, phòng chụp nhân vật studio.html
 ```
 
 Quy tắc phụ thuộc: các hệ thống nói chuyện qua `GameContext` và `events`, không import `Game`. `UIManager` chỉ hiển thị, không chứa luật chơi.
@@ -63,13 +75,17 @@ Quy tắc phụ thuộc: các hệ thống nói chuyện qua `GameContext` và `
 
 ### Máy trạng thái (`Game.state`)
 
-`loading → title → playing ⇄ paused / cultivate`, `playing → dead → playing`, `playing → ending → victory`.
+`loading → title → avatar → playing ⇄ paused / cultivate`, `playing → dead → playing`, `playing → ending → victory`.
 
 ### Render
 
-- RenderPass → UnrealBloom → Grade → OutputPass (ACES Filmic).
+- ScenePass → UnrealBloom → Grade → OutputPass (ACES Filmic).
 - Three.js bản này đã bỏ `PCFSoftShadowMap`; `PCFShadowMap` hiện đã là bản lọc mềm.
 - Số đèn **cố định** (5 PointLight: 4 đèn lồng gần nhất và 1 cho hiệu ứng). Đổi số đèn lúc chơi sẽ buộc compile lại shader và gây khựng.
+- Chỉ `ScenePass` khử răng cưa. Bật MSAA cho cả chuỗi hậu kỳ sẽ tốn thêm vài ms mỗi khung mà không đẹp hơn.
+- `GameEngine.adapt()` tự hạ khử răng cưa rồi độ phân giải (`LOAD_STEPS`) khi dưới 54 fps, và thử nâng lại sau.
+- `U.uNear` làm mờ vật sát camera (mặc định 2.6). Màn Dung Mạo đặt 0.05 rồi trả lại.
+- Hiệu ứng mới phải có pool dựng sẵn trước `warmUp()`, nếu không lần dùng đầu sẽ giật.
 - Sương nằm trong shader qua uniform `U`, không dùng `scene.fog`.
 - MSAA có thể nội suy `vUv` ra ngoài 0..1: luôn bọc `max(…, 0.)` trước `pow`.
 
@@ -101,6 +117,24 @@ Mỗi đòn là một `AttackDef`: **windup → active → recovery** tính bằ
 | E | Lăng Ba Vi Bộ | 12 | 1.6s | 40 Linh Thạch |
 | R | Vạn Kiếm Quy Tông | 50 | 14s | 70 Linh Thạch, Trúc Cơ |
 
+### Biến chiêu
+
+Số liệu ở `MOVES`, `MOVE`, `MOVE_ATTACKS`; luật chọn là hàm thuần `pickMove`. Biến chiêu đang hồi hoặc thiếu nội lực thì ra chiêu gốc.
+
+| Phím | Tên | Nội lực | Hồi chiêu |
+|---|---|---|---|
+| W + Q | Phá Sơn Kiếm | 14 | 3s |
+| S + Q | Hồi Long Trảm | 18 | 3.5s |
+| A / D + Q | Toàn Phong Trảm | 14 | 3s |
+| S + E | Kim Thiền Thoát Xác | 14 | 4s |
+| Chuột trái x2, Q | Khai Thiên Trảm | 22 | 5s |
+| Nhảy, chuột trái | Lạc Nhạn Kích | 0 | 1s |
+| Né, chuột trái | Hồi Mã Thương | 0 | 0.8s |
+
+### Hủy chiêu
+
+Nhảy, né, đỡ và tuyệt kỹ cắt được đòn đang ra ở pha windup, recovery, và cả active nếu đã trúng (`canCancelAttack`). Chém hụt thì thao tác nằm trong buffer 0.28 giây. Ba phím phòng thủ cũng phá luôn hit-stop (`breakFreeze`). Giữ phím chạy sẽ bỏ phần thu chiêu còn lại (`CANCEL.moveAfter`).
+
 ### Kẻ địch
 
 | Loại | Hệ | Máu | Thế | Công | Linh Thạch |
@@ -131,7 +165,7 @@ Giá mỗi tầng = `base + growth × tầng hiện tại` (`UPGRADES`). Đườ
 
 ## Bản lưu
 
-`localStorage`: `than-kiem-luc.save`. Tự lưu mỗi 10 giây, khi dọn xong trận, mua nâng cấp, đổi khu vực, tạm dừng, ẩn tab. "Tiếp Tục" đưa về đầu khu vực đã lưu. Đổi cấu trúc `Progress` thì tăng `version` và cập nhật `parseProgress`.
+`localStorage`: `than-kiem-luc.save`. Tự lưu mỗi 10 giây, khi dọn xong trận, mua nâng cấp, đổi khu vực, tạm dừng, ẩn tab. "Tiếp Tục" đưa về đầu khu vực đã lưu. Trường `avatar` không bắt buộc: bản lưu cũ thiếu trường này dùng dung mạo mặc định. Đổi cấu trúc `Progress` theo kiểu không tương thích thì tăng `version` và cập nhật `parseProgress`.
 
 ## Mở rộng
 
@@ -140,5 +174,7 @@ Giá mỗi tầng = `base + growth × tầng hiện tại` (`UPGRADES`). Đườ
 **Đòn mới**: thêm tư thế vào `clips.ts` (u: 0→1 windup, 1→2 active, 2→3 recovery) rồi tham chiếu qua `clip`.
 
 **Tuyệt kỹ mới**: thêm `SkillId`, khai báo `SKILLS`, xử lý trong `SkillSystem`, biểu tượng ở `icons.ts`, phím ở `InputManager`.
+
+**Biến chiêu mới**: thêm `MoveId`, khai báo `MOVES`, luật trong `pickMove`, xử lý trong `MoveSystem.start`, thêm vào danh sách trong `tools/harness/combat.mjs`.
 
 **Khu vực mới**: viết `buildX(): Area` trong `world/areas/`, thêm `AreaId`, đăng ký ở `WorldBuilder`, đặt tên ở `AREA_NAMES`, nối `portalTo` từ khu trước, thêm vào danh sách trong `tests/world.test.ts` để được fuzz va chạm.

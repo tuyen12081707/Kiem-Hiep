@@ -5,3 +5,4 @@ dist
 .vite
 artifacts
 .firebase
+tools/blender/*.blend

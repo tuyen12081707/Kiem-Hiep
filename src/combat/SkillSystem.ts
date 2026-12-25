@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { DASH, ELEMENT_INFO, PLAYER_COMBO, SKILL_IDS, SKILLS, SWORDS, WAVE } from '../core/balance';
+import { CANCEL, DASH, ELEMENT_INFO, PLAYER_COMBO, SKILL_IDS, SKILLS, SWORDS, WAVE } from '../core/balance';
 import { clamp01, distToSegment, TAU } from '../core/math';
 import type { SkillId, StrikeSpec } from '../core/types';
+import { MoveSystem } from './MoveSystem';
 import type { Actor } from '../entities/Actor';
 import { JADE } from '../fx/VfxSystem';
 import type { GameContext } from '../game/context';
@@ -14,7 +15,9 @@ const RAIN_SPEC: StrikeSpec = { id: 'swords', kind: 'normal', damage: SWORDS.dam
 /** Bốn tuyệt kỹ của người chơi, hồi chiêu và nội lực. */
 export class SkillSystem {
   readonly cooldowns: Record<SkillId, number> = { combo: 0, wave: 0, dash: 0, swords: 0 };
+  readonly moves: MoveSystem;
   private comboIndex = 0;
+  private chain = 0;
   private comboTimer = 0;
   private queued = false;
   private waveDelay = -1;
@@ -22,13 +25,19 @@ export class SkillSystem {
   private orbit: { t: number; ids: number[]; launched: number } | null = null;
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Vector3();
-  constructor(private readonly ctx: GameContext) {}
+  constructor(private readonly ctx: GameContext) { this.moves = new MoveSystem(ctx); }
 
   reset(): void {
     for (const id of SKILL_IDS) this.cooldowns[id] = 0;
-    this.comboIndex = 0; this.queued = false; this.waveDelay = -1; this.dash = null; this.orbit = null;
+    this.comboIndex = this.chain = 0; this.queued = false; this.waveDelay = -1; this.dash = null; this.orbit = null; this.moves.reset();
   }
   get dashing(): boolean { return this.dash !== null; }
+  /** Đã phóng chiêu xong, phần động tác còn lại hủy được bằng nhảy, né hay đòn khác. */
+  get cancelable(): boolean { return !this.dash && this.waveDelay < 0 && !this.moves.busy && (!this.orbit || this.orbit.launched > 0); }
+  /** Số nhát liên hoàn vừa ra liền nhau. */
+  get comboHits(): number { return this.comboTimer > 0 ? this.chain : 0; }
+  /** Đang có nhát kế tiếp chờ nối. */
+  get chaining(): boolean { return this.queued; }
   unlocked(id: SkillId): boolean { return this.ctx.player.skills.has(id); }
   private power(): number { return this.ctx.player.skillPower; }
 
@@ -57,18 +66,22 @@ export class SkillSystem {
     player.aimAssist(4.6);
     player.startAttack(def, player.attackSpeed);
     this.comboIndex = (i + 1) % PLAYER_COMBO.length;
-    this.comboTimer = 0.95;
+    this.chain = this.comboTimer > 0 ? this.chain + 1 : 1;
+    this.comboTimer = CANCEL.comboHold;
     this.ctx.sound(i === 2 ? 'slashHeavy' : 'slash', player.pos, 0.9, i);
     if (i === 2) this.ctx.events.emit('skill', { id: 'combo', name: SKILLS.combo.name, element: player.element });
   }
   tryChain(): void {
     const { player } = this.ctx, a = player.attack;
     if (!this.queued || !a || a.phase !== 'recovery' || !a.def.id.startsWith('combo')) return;
-    if (a.def.id === 'combo3' && a.t < a.windup + a.active + a.recovery * 0.55) return;
+    if (a.def.id === 'combo3' && a.t < a.windup + a.active + a.recovery * 0.3) return;
     player.attack = null;
     this.startCombo(this.comboIndex);
   }
   clearQueue(): void { this.queued = false; }
+
+  /** Kết chuỗi: Khai Thiên Trảm dùng hết số nhát đã tích. */
+  spendCombo(): void { this.chain = 0; this.comboIndex = 0; this.queued = false; }
 
   // 2. Kiếm Khí Tung Hoành
   wave(): boolean {
@@ -191,9 +204,10 @@ export class SkillSystem {
     if (this.waveDelay > 0) { this.waveDelay -= dt; if (this.waveDelay <= 0) { this.waveDelay = -1; if (this.ctx.player.alive) this.releaseWave(); } }
     this.tickDash(dt);
     this.tickOrbit(dt);
+    this.moves.update(dt);
   }
   /** Bị đánh gãy giữa lúc vận công thì kiếm khí chưa phóng sẽ tan. */
-  interrupt(): void { this.waveDelay = -1; this.queued = false; }
+  interrupt(): void { this.waveDelay = -1; this.queued = false; this.moves.interrupt(); }
   elementColor(): number { return ELEMENT_INFO[this.ctx.player.element].color; }
 }
 const DUSTY = new THREE.Color(0.4, 0.42, 0.36);

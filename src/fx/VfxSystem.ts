@@ -214,19 +214,29 @@ export class VfxSystem {
     this.light.intensity = intensity;
   }
 
+  private freeGhost(rig: CharacterRig): Ghost | undefined {
+    return this.ghosts.find((x) => x.life <= 0 && x.meshes.length === rig.bodyMeshes.length && x.meshes.every((m, i) => m instanceof THREE.SkinnedMesh === rig.bodyMeshes[i] instanceof THREE.SkinnedMesh));
+  }
+  private makeGhost(rig: CharacterRig): Ghost {
+    const mat = fxMaterial(`uniform vec3 uCol; uniform float uA; void main(){ vec3 V=normalize(cameraPosition-vWPos); float f=pow(1.-abs(dot(normalize(vN),V)),1.6); float s=.75+.25*sin(vWPos.y*60.-uTime*9.); gl_FragColor=vec4(uCol*(f*1.1+.13)*uA*s,1.); }`,
+      { uCol: { value: new THREE.Color() }, uA: { value: 0 } }, { side: THREE.FrontSide });
+    const g: Ghost = { meshes: rig.bodyMeshes.map((src) => { const m = src instanceof THREE.SkinnedMesh ? frozenSkin(src, mat) : new THREE.Mesh(src.geometry, mat); m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false; this.group.add(m); return m; }), mat, life: 0, max: 1 };
+    this.ghosts.push(g);
+    return g;
+  }
+  /** Dựng sẵn tàn ảnh cho người chơi lúc nạp khu vực, để chiêu đầu tiên không bị khựng. */
+  prepareGhosts(rig: CharacterRig, n = 8): void {
+    for (let i = this.ghosts.length - 1; i >= 0; i--) { for (const m of this.ghosts[i].meshes) { this.group.remove(m); if (m instanceof THREE.SkinnedMesh) m.skeleton.dispose(); } this.ghosts[i].mat.dispose(); }
+    this.ghosts.length = 0;
+    for (let i = 0; i < n; i++) this.makeGhost(rig);
+  }
   /** Tàn ảnh: đóng băng tư thế hiện tại của rig thành bản sao phát sáng mờ dần. */
   ghost(rig: CharacterRig, c: THREE.Color, life = 0.5): void {
-    let g = this.ghosts.find((x) => x.life <= 0 && x.meshes.length === rig.bodyMeshes.length);
-    if (!g) {
-      if (this.ghosts.length > 14) return;
-      const mat = fxMaterial(`uniform vec3 uCol; uniform float uA; void main(){ vec3 V=normalize(cameraPosition-vWPos); float f=pow(1.-abs(dot(normalize(vN),V)),1.6); float s=.75+.25*sin(vWPos.y*60.-uTime*9.); gl_FragColor=vec4(uCol*(f*1.1+.13)*uA*s,1.); }`,
-        { uCol: { value: new THREE.Color() }, uA: { value: 0 } }, { side: THREE.FrontSide });
-      g = { meshes: rig.bodyMeshes.map(() => { const m = new THREE.Mesh(new THREE.BufferGeometry(), mat); m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m); return m; }), mat, life: 0, max: 1 };
-      this.ghosts.push(g);
-    }
+    const g = this.freeGhost(rig) ?? (this.ghosts.length > 14 ? null : this.makeGhost(rig));
+    if (!g) return;
     g.life = g.max = life;
     (g.mat.uniforms.uCol.value as THREE.Color).copy(c);
-    rig.bodyMeshes.forEach((src, i) => { const m = g.meshes[i]; m.geometry = src.geometry; m.matrix.copy(src.matrixWorld); m.matrixWorldNeedsUpdate = true; m.visible = true; });
+    rig.bodyMeshes.forEach((src, i) => { const m = g.meshes[i]; m.geometry = src.geometry; if (m instanceof THREE.SkinnedMesh && src instanceof THREE.SkinnedMesh) m.skeleton.bones.forEach((b, k) => b.matrixWorld.copy(src.skeleton.bones[k].matrixWorld)); m.matrix.copy(src.matrixWorld); m.matrixWorldNeedsUpdate = true; m.visible = true; });
   }
   /** Hình học của tàn ảnh mượn từ rig, nên phải nhả ra trước khi rig bị hủy. */
   releaseGhosts(): void { for (const g of this.ghosts) { g.life = 0; for (const m of g.meshes) m.visible = false; } }
@@ -269,3 +279,10 @@ export class VfxSystem {
   }
 }
 export { JADE };
+
+/** Bản sao lưới có xương với bộ xương riêng đứng yên, để tàn ảnh giữ nguyên tư thế lúc được tạo. */
+function frozenSkin(src: THREE.SkinnedMesh, mat: THREE.Material): THREE.SkinnedMesh {
+  const m = new THREE.SkinnedMesh(src.geometry, mat);
+  m.bind(new THREE.Skeleton(src.skeleton.bones.map(() => new THREE.Bone()), src.skeleton.boneInverses), new THREE.Matrix4());
+  return m;
+}

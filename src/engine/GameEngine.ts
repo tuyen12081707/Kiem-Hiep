@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SIM } from '../core/balance';
 import { damp } from '../core/math';
 import { U } from './materials';
+import { ScenePass } from './ScenePass';
 import type { Settings } from './SaveStore';
 
 const GradeShader = {
@@ -30,11 +30,20 @@ const GradeShader = {
     }`,
 };
 
+/** Các nấc hạ tải khi máy hụt khung hình: tỉ lệ độ phân giải và mức khử răng cưa tối đa. */
+const LOAD_STEPS = [{ scale: 1, samples: 4 }, { scale: 1, samples: 2 }, { scale: 0.85, samples: 2 }, { scale: 0.72, samples: 2 }, { scale: 0.6, samples: 0 }];
+const QUALITY = { low: { pr: 0.75, sh: 1024, ms: 0 }, medium: { pr: 1, sh: 2048, ms: 2 }, high: { pr: 1.5, sh: 2048, ms: 4 } };
+
+/** Tổng điểm ảnh tối đa mỗi khung: màn Retina lớn vẫn mượt ngay từ đầu, không phải đợi tự hạ tải. */
+const MAX_PIXELS = 2.3e6;
+
 export interface EngineHooks {
   /** Chạy đúng 60 lần mỗi giây mô phỏng. */
   fixed(dt: number): void;
   /** Chạy mỗi khung hình thật; alpha là phần dư để nội suy giữa hai tick. */
   frame(dt: number, alpha: number): void;
+  /** Trả về true để bỏ ngay hit-stop, khi người chơi vừa nhấn nhảy, né hay đỡ. */
+  breakFreeze?(): boolean;
 }
 
 /** Vòng lặp fixed-timestep, renderer, ánh sáng và hậu kỳ. */
@@ -48,6 +57,15 @@ export class GameEngine {
   readonly points: THREE.PointLight[] = [];
   readonly grade: ShaderPass;
   private readonly composer: EffectComposer;
+  private readonly scenePass: ScenePass;
+  private quality: Settings['quality'] = 'high';
+  /** Nấc trong LOAD_STEPS. */
+  loadStep = 0;
+  private get maxSamples(): number { return window.devicePixelRatio > 1.25 ? Math.min(2, QUALITY[this.quality].ms) : QUALITY[this.quality].ms; }
+  private slowWindows = 0;
+  /** Số giây chạy tốt trước khi thử nâng lại; tăng gấp đôi sau mỗi lần phải hạ để không giật qua giật lại. */
+  private retry = 10;
+  private readonly window = { t: 0, n: 0, good: 0 };
   private readonly bloom: UnrealBloomPass;
   private readonly pmrem: THREE.PMREMGenerator;
   private envTarget: THREE.WebGLRenderTarget | null = null;
@@ -95,10 +113,14 @@ export class GameEngine {
       this.scene.add(p);
     }
 
-    const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+    const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
     this.composer = new EffectComposer(this.renderer, target);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.scenePass = new ScenePass(this.scene, this.camera);
+    this.composer.addPass(this.scenePass);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.55, 0.55, 1);
+    // Quầng sáng vốn mờ nên tính ở độ phân giải thấp hơn mà mắt không thấy khác
+    const bloomSize = this.bloom.setSize.bind(this.bloom);
+    this.bloom.setSize = (w, h) => bloomSize(Math.round(w * 0.6), Math.round(h * 0.6));
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
@@ -109,24 +131,43 @@ export class GameEngine {
   }
 
   setQuality(q: Settings['quality']): void {
-    const cfg = { low: { pr: 0.75, sh: 1024, ms: 0 }, medium: { pr: 1, sh: 2048, ms: 2 }, high: { pr: 1.5, sh: 2048, ms: 4 } }[q];
-    this.renderer.setPixelRatio(Math.min(q === 'low' ? cfg.pr : window.devicePixelRatio, cfg.pr));
+    const cfg = QUALITY[q];
+    this.quality = q;
+    this.loadStep = 0;
     if (this.sun.shadow.mapSize.x !== cfg.sh) {
       this.sun.shadow.mapSize.set(cfg.sh, cfg.sh);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
     }
-    this.composer.renderTarget1.samples = cfg.ms;
-    this.composer.renderTarget2.samples = cfg.ms;
-    this.composer.renderTarget1.dispose();
-    this.composer.renderTarget2.dispose();
-    this.bloom.enabled = true;
     this.resize();
+  }
+  /** Đo từng nửa giây: hụt khung hình thì hạ một nấc, dư sức lâu thì thử nâng lại một nấc. */
+  private adapt(raw: number): void {
+    const w = this.window;
+    // Khung hình quá dài là do nạp cảnh hoặc chuyển tab, không phải do GPU yếu
+    if (this.paused || raw > 0.2) { w.t = w.n = 0; return; }
+    w.t += raw;
+    w.n++;
+    if (w.t < 0.5) return;
+    const fps = w.n / w.t;
+    w.t = w.n = 0;
+    if (fps < 54) {
+      w.good = 0;
+      if (this.loadStep < LOAD_STEPS.length - 1 && ++this.slowWindows >= 2) { this.slowWindows = 0; this.loadStep = this.loadStep === 0 && this.maxSamples <= 2 ? 2 : this.loadStep + 1; this.retry = Math.min(240, this.retry * 2); this.resize(); }
+      return;
+    }
+    this.slowWindows = 0;
+    if (this.loadStep > 0 && (w.good += 0.5) >= this.retry) { w.good = 0; this.loadStep--; this.resize(); }
   }
   resize(): void {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    const cfg = QUALITY[this.quality], step = LOAD_STEPS[this.loadStep];
+    const pr = Math.min(this.quality === 'low' ? cfg.pr : window.devicePixelRatio, cfg.pr, Math.max(0.75, Math.sqrt(MAX_PIXELS / (w * h))));
+    this.renderer.setPixelRatio(pr * step.scale);
+    // Màn hình mật độ cao đã mịn sẵn nên khử răng cưa 2x là đủ
+    this.scenePass.samples = Math.min(this.maxSamples, step.samples);
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
@@ -171,10 +212,13 @@ export class GameEngine {
 
   /** Compile trước mọi shader trong cảnh để chiêu đầu tiên không khựng hình. */
   async warmUp(): Promise<void> {
-    const hidden: THREE.Object3D[] = [];
-    this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
-    try { await this.renderer.compileAsync(this.scene, this.camera); }
-    finally { for (const o of hidden) o.visible = false; }
+    const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
+    this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
+    try {
+      await this.renderer.compileAsync(this.scene, this.camera);
+      // Vẽ thật một lần để hình học, bộ xương và pipeline đều nằm sẵn trên GPU
+      this.composer.render(0);
+    } finally { for (const o of hidden) o.visible = false; for (const o of culled) o.frustumCulled = true; }
   }
 
   start(hooks: EngineHooks): void {
@@ -187,12 +231,14 @@ export class GameEngine {
     this.last = now;
     const dt = Math.min(raw, SIM.maxFrame);
     if (raw > 0) this.fps = damp(this.fps, 1 / raw, 2, dt);
+    this.adapt(raw);
     this.advance(dt);
     this.render(dt);
   }
   private advance(dt: number): void {
     if (this.paused) return;
     let sim = dt;
+    if (this.freeze > 0 && this.hooks?.breakFreeze?.()) this.freeze = 0;
     if (this.freeze > 0) {
       const f = Math.min(this.freeze, sim);
       this.freeze -= f;

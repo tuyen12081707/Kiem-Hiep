@@ -1,0 +1,92 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { FACE_KEYS, type FaceKey } from './Avatar';
+import { JOINTS, type JointName } from './clips';
+
+export type ModelId = 'hero_m' | 'hero_f' | 'bandit' | 'archer' | 'assassin' | 'palm' | 'lord';
+export type Region = 'skin' | 'eye' | 'hair' | 'robe' | 'robe2' | 'inner' | 'trim' | 'leather' | 'sole' | 'straw' | 'straw2' | 'metal' | 'gem' | 'horn';
+type P2 = [number, number];
+type V3 = [number, number, number];
+/** Mốc trên khuôn mặt theo UV, Blender đo bằng raycast. */
+export interface FaceMarks { lidUp: P2[]; lidLo: P2[]; eye: P2; lipUp: P2[]; lipLo: P2[]; lipMid: P2[]; brow: P2[]; cheek: P2; forehead: P2; chin: P2; nose: P2; philtrum: P2; hairline: P2[]; perMeter: P2; mouthZ: number }
+export interface Piece { part: string; region: Region; count: number; position: Float32Array; normal: Float32Array; uv: Float32Array; ao: Float32Array; skinIndex: Uint8Array; skinWeight: Float32Array; index: Uint32Array; morphs: Partial<Record<FaceKey, Float32Array>> }
+export interface CharacterModel {
+  pieces: Piece[];
+  /** Vị trí khớp trong tư thế gốc (hệ trục game). */
+  bind: Record<JointName, THREE.Vector3>;
+  /** Ma trận đưa đỉnh từ không gian lưới về không gian từng xương. */
+  inverses: THREE.Matrix4[];
+  /** Vị trí khớp con so với khớp cha khi xương thẳng hàng với bộ tư thế trong clips.ts. */
+  local: Record<JointName, THREE.Vector3>;
+  hipY: number; thigh: number; shin: number;
+  grip: Record<'R' | 'L', THREE.Vector3>;
+  face: FaceMarks;
+  /** Nửa bề ngang, trước, sau và độ cao so với hông của thắt lưng. */
+  waist: [number, number, number, number];
+  headY: number; top: number;
+}
+const IDS: ModelId[] = ['hero_m', 'hero_f', 'bandit', 'archer', 'assassin', 'palm', 'lord'];
+const PARENT: Record<JointName, JointName | null> = { body: null, hips: 'body', spine: 'hips', chest: 'spine', head: 'chest', shR: 'chest', elR: 'shR', haR: 'elR', shL: 'chest', elL: 'shL', haL: 'elL', thR: 'hips', knR: 'thR', ftR: 'knR', thL: 'hips', knL: 'thL', ftL: 'knL' };
+const MODELS = new Map<ModelId, CharacterModel>();
+const DOWN = new THREE.Vector3(0, -1, 0);
+
+const floats = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: number): Float32Array => {
+  const out = new Float32Array(a.count * n);
+  for (let i = 0; i < a.count; i++) for (let k = 0; k < n; k++) out[i * n + k] = a.getComponent(i, k);
+  return out;
+};
+
+/** Đi qua Vite nên tên tệp có mã băm: trình duyệt lưu đệm lâu dài mà không bao giờ dùng nhầm bản cũ. */
+const URLS = import.meta.glob<string>('../assets/models/*.glb', { query: '?url', import: 'default', eager: true });
+async function load(loader: GLTFLoader, id: ModelId): Promise<void> {
+  const gltf = await loader.loadAsync(URLS[`../assets/models/${id}.glb`]);
+  const meta = JSON.parse((gltf.scene.userData as { rig: string }).rig) as { joints: Record<JointName, V3>; tip: Record<'R' | 'L', V3>; grip: Record<'R' | 'L', V3>; face: FaceMarks; waist: [number, number, number, number]; headC: V3; top: number };
+  const bind = Object.fromEntries(JOINTS.map((j) => [j, new THREE.Vector3(...meta.joints[j])])) as Record<JointName, THREE.Vector3>;
+  const rot = Object.fromEntries(JOINTS.map((j) => [j, new THREE.Quaternion()])) as Record<JointName, THREE.Quaternion>;
+  const aim = (j: JointName, to: THREE.Vector3): void => { rot[j].setFromUnitVectors(DOWN, to.clone().sub(bind[j]).normalize()); };
+  for (const s of ['R', 'L'] as const) {
+    aim(`sh${s}`, bind[`el${s}`]); aim(`el${s}`, bind[`ha${s}`]); aim(`ha${s}`, new THREE.Vector3(...meta.tip[s]));
+    aim(`th${s}`, bind[`kn${s}`]); aim(`kn${s}`, bind[`ft${s}`]);
+    rot[`ft${s}`].setFromAxisAngle(new THREE.Vector3(0, 1, 0), (s === 'R' ? -1 : 1) * 0.2);
+  }
+  const one = new THREE.Vector3(1, 1, 1), inverses = JOINTS.map((j) => new THREE.Matrix4().compose(bind[j], rot[j], one).invert());
+  const local = Object.fromEntries(JOINTS.map((j) => {
+    const p = PARENT[j];
+    return [j, p ? bind[j].clone().sub(bind[p]).applyQuaternion(rot[p].clone().invert()) : bind[j].clone()];
+  })) as Record<JointName, THREE.Vector3>;
+  const thigh = local.knR.length(), shin = local.ftR.length(), hipY = -local.thR.y + thigh + shin + bind.ftR.y;
+  const pieces: Piece[] = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    const m = o as THREE.SkinnedMesh;
+    if (!m.isSkinnedMesh) return;
+    const [part, region] = String(m.userData.name ?? m.name).split('|') as [string, Region];
+    const g = m.geometry, at = g.attributes, n = at.position.count, remap = m.skeleton.bones.map((b) => JOINTS.indexOf(b.name as JointName));
+    const si = new Uint8Array(n * 4), sw = floats(at.skinWeight as THREE.BufferAttribute, 4);
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) { si[i * 4 + k] = Math.max(0, remap[(at.skinIndex as THREE.BufferAttribute).getComponent(i, k)] ?? 0); sum += sw[i * 4 + k]; }
+      for (let k = 0; k < 4; k++) sw[i * 4 + k] /= sum || 1;
+    }
+    const col = floats(at.color as THREE.BufferAttribute, 1), morphs: Piece['morphs'] = {}, dict = m.morphTargetDictionary ?? {};
+    // Lưới nén lượng tử hóa: đưa đỉnh về mét bằng ma trận của node
+    const pos = floats(at.position as THREE.BufferAttribute, 3), nor = floats(at.normal as THREE.BufferAttribute, 3);
+    const deltas = g.morphAttributes.position ?? [];
+    for (const k of FACE_KEYS) if (deltas[dict[k]]) { const d = floats(deltas[dict[k]] as THREE.BufferAttribute, 3); if (!g.morphTargetsRelative) for (let i = 0; i < d.length; i++) d[i] -= pos[i]; morphs[k] = d; }
+    pieces.push({ part, region, count: n, position: pos, normal: nor, uv: at.uv ? floats(at.uv as THREE.BufferAttribute, 2) : new Float32Array(n * 2), ao: col, skinIndex: si, skinWeight: sw, index: Uint32Array.from((g.index as THREE.BufferAttribute).array), morphs });
+  });
+  const grip = Object.fromEntries((['R', 'L'] as const).map((s) => [s, new THREE.Vector3(...meta.grip[s]).sub(bind[`ha${s}`]).applyQuaternion(rot[`ha${s}`].clone().invert())])) as Record<'R' | 'L', THREE.Vector3>;
+  MODELS.set(id, { pieces, bind, inverses, local, hipY, thigh, shin, grip, face: meta.face, waist: meta.waist, headY: meta.headC[1], top: meta.top });
+}
+/** Nạp mọi nhân vật trước khi vào game, nhờ vậy CharacterRig dựng đồng bộ như trước. */
+export async function loadCharacterModels(ids: ModelId[] = IDS): Promise<void> {
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  await Promise.all(ids.map((id) => load(loader, id)));
+}
+export function characterModel(id: ModelId): CharacterModel {
+  const m = MODELS.get(id);
+  if (!m) throw new Error(`Chưa nạp mô hình nhân vật ${id}`);
+  return m;
+}
+export { PARENT as JOINT_PARENT };

@@ -1,4 +1,4 @@
-import type { AttackDef, Element, EnemyDef, EnemyKind, SkillId, UpgradeId } from './types';
+import type { AttackDef, Element, EnemyDef, EnemyKind, MoveId, SkillId, UpgradeId } from './types';
 
 /** TOÀN BỘ thông số cân bằng của game nằm ở đây. Xem CLAUDE.md để biết cách chỉnh. */
 
@@ -46,9 +46,9 @@ export const PLAYER = {
   hp: 120, mp: 60, posture: 100, attack: 20,
   mpRegen: 2.2, postureRegen: 20,
   radius: 0.38, height: 1.8,
-  walk: 3.1, run: 5.6, sprint: 8.2, accel: 14, turn: 14,
+  walk: 3.1, run: 5.8, sprint: 8.4, accel: 18, airAccel: 7, turn: 18,
   jump: 7.2, gravity: 20, airJumps: 1,
-  dodge: { time: 0.42, iframes: 0.3, distance: 3.6, cooldown: 0.18 },
+  dodge: { time: 0.4, iframes: 0.3, distance: 3.8, cooldown: 0.12 },
   potions: 3, potionHeal: 0.5, potionTime: 0.95,
   mpOnHit: 3,
 } as const;
@@ -101,11 +101,43 @@ const atk = (a: Partial<AttackDef> & Pick<AttackDef, 'id' | 'clip' | 'windup' | 
 export const PLAYER_COMBO: AttackDef[] = [
   atk({ id: 'combo1', clip: 'slash1', windup: 0.12, active: 0.13, recovery: 0.24, damage: 1, posture: 9, lunge: 1.1, hitStop: 0.045, bladeRadius: 0.42 }),
   atk({ id: 'combo2', clip: 'slash2', windup: 0.11, active: 0.13, recovery: 0.26, damage: 1.1, posture: 10, lunge: 1.1, hitStop: 0.05, bladeRadius: 0.42 }),
-  atk({ id: 'combo3', clip: 'slash3', windup: 0.2, active: 0.12, recovery: 0.4, damage: 1.9, posture: 20, lunge: 1.9, hitStop: 0.1, knockback: 5, bladeRadius: 0.48 }),
+  atk({ id: 'combo3', clip: 'slash3', windup: 0.2, active: 0.12, recovery: 0.36, damage: 1.9, posture: 20, lunge: 1.9, hitStop: 0.1, knockback: 5, bladeRadius: 0.48 }),
 ];
+export interface MoveDef { id: MoveId; name: string; input: string; skill: SkillId; mp: number; cooldown: number; desc: string }
+/** Biến chiêu. Mở khóa theo tuyệt kỹ gốc; hồi chiêu riêng nên có thể nối liền nhau. */
+export const MOVES: Record<MoveId, MoveDef> = {
+  waveFwd: { id: 'waveFwd', name: 'Phá Sơn Kiếm', input: 'Tiến + Q', skill: 'wave', mp: 14, cooldown: 3, desc: 'Lao vút tới, một kiếm đâm phá thế rất mạnh.' },
+  waveBack: { id: 'waveBack', name: 'Hồi Long Trảm', input: 'Lùi + Q', skill: 'wave', mp: 18, cooldown: 3.5, desc: 'Lộn ngược né đòn, giữa không trung tung ba đạo kiếm khí.' },
+  waveSide: { id: 'waveSide', name: 'Toàn Phong Trảm', input: 'Trái / Phải + Q', skill: 'wave', mp: 14, cooldown: 3, desc: 'Lướt ngang, xoay kiếm quét trọn vòng quanh thân.' },
+  dashBack: { id: 'dashBack', name: 'Kim Thiền Thoát Xác', input: 'Lùi + E', skill: 'dash', mp: 14, cooldown: 4, desc: 'Rút lui để lại tàn ảnh, tàn ảnh nổ tung sau nửa giây.' },
+  comboWave: { id: 'comboWave', name: 'Khai Thiên Trảm', input: 'Chuột trái, Chuột trái, Q', skill: 'wave', mp: 22, cooldown: 5, desc: 'Kết liên hoàn bằng một đạo kiếm khí khổng lồ.' },
+  airStrike: { id: 'airStrike', name: 'Lạc Nhạn Kích', input: 'Nhảy, Chuột trái', skill: 'combo', mp: 0, cooldown: 1, desc: 'Từ trên không cắm kiếm xuống, chấn động quanh điểm rơi.' },
+  dodgeStrike: { id: 'dodgeStrike', name: 'Hồi Mã Thương', input: 'Né, Chuột trái', skill: 'combo', mp: 0, cooldown: 0.8, desc: 'Vừa né xong lập tức đâm trả.' },
+};
+export const MOVE_IDS = Object.keys(MOVES) as MoveId[];
+export const MOVE = {
+  backflip: { time: 0.46, distance: 4.4, iframes: 0.34, release: 0.2, hop: 5.2 },
+  crescents: { count: 3, spread: 0.6, damage: 1.15, posture: 12, speed: 20, life: 0.85, radius: 1.15, knockback: 3 },
+  retreat: { time: 0.26, distance: 5.4, iframes: 0.3, fuse: 0.5, radius: 3, damage: 2.1, posture: 26, knockback: 6 },
+  sideStep: { time: 0.24, distance: 2.1 },
+  heaven: { cast: 0.62, release: 0.3, damage: 3.5, posture: 42, speed: 24, life: 1, radius: 2.4, knockback: 8 },
+  plunge: { minHeight: 0.55, rise: 3.2, gravity: 3.4, radius: 2.7, damage: 1.7, posture: 24, knockback: 5 },
+  /** Số nhát thường cần nối trước khi Q hóa Khai Thiên Trảm. */
+  comboNeed: 2,
+} as const;
+/** Hủy chiêu: nhảy, né, đỡ, tuyệt kỹ cắt được phần chuẩn bị và phần thu chiêu; đang vung thì chỉ cắt được khi đã trúng. */
+export const CANCEL = { moveAfter: 0.3, comboHold: 1.15, attackDrift: 0.34 } as const;
+
 export const PLAYER_EXECUTE: AttackDef = atk({
   id: 'execute', clip: 'execute', windup: 0.3, active: 0.12, recovery: 0.45, damage: COMBAT.executeDamage, posture: 0, lunge: 0.6, hitStop: 0.2, knockback: 7, bladeRadius: 0.6,
 });
+
+export const MOVE_ATTACKS = {
+  waveFwd: atk({ id: 'waveFwd', clip: 'thrust', windup: 0.17, active: 0.2, recovery: 0.3, damage: 2.7, posture: 38, lunge: 5.6, hitStop: 0.1, knockback: 6, bladeRadius: 0.6 }),
+  waveSide: atk({ id: 'waveSide', clip: 'spin', windup: 0.13, active: 0.3, recovery: 0.26, damage: 1.9, posture: 24, lunge: 0, hitStop: 0.06, knockback: 5, bladeRadius: 1.15 }),
+  airStrike: atk({ id: 'airStrike', clip: 'plunge', windup: 0.12, active: 0.6, recovery: 0.26, damage: 1, posture: 10, lunge: 1.6, hitStop: 0.03, knockback: 1, bladeRadius: 0.5 }),
+  dodgeStrike: atk({ id: 'dodgeStrike', clip: 'thrust', windup: 0.1, active: 0.14, recovery: 0.26, damage: 1.5, posture: 18, lunge: 4.2, hitStop: 0.07, knockback: 3, bladeRadius: 0.5 }),
+} satisfies Partial<Record<MoveId, AttackDef>>;
 
 export const ENEMIES: Record<EnemyKind, EnemyDef> = {
   bandit: {

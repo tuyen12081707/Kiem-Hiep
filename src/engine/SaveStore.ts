@@ -1,4 +1,5 @@
 import { REALMS, SKILL_IDS, UPGRADES, UPGRADE_IDS } from '../core/balance';
+import { defaultAvatar, parseAvatar, type Avatar } from '../entities/Avatar';
 import type { AreaId, SkillId, UpgradeId } from '../core/types';
 
 export interface Settings { master: number; music: number; sfx: number; sensitivity: number; quality: 'low' | 'medium' | 'high' }
@@ -16,6 +17,8 @@ export interface Progress {
   parries: number;
   deaths: number;
   playTime: number;
+  /** Diện mạo người chơi. Bản lưu cũ không có thì dùng mặc định. */
+  avatar: Avatar;
 }
 export type KeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -27,7 +30,7 @@ export const defaultSettings = (): Settings => ({ master: 0.8, music: 0.6, sfx: 
 export const newProgress = (): Progress => ({
   version: 1, area: 'bamboo', stones: 0, realm: 0,
   upgrades: { congLuc: 0, noiLuc: 0, hoiKhi: 0, thePhach: 0 },
-  skills: ['combo'], cleared: [], finished: false, kills: 0, parries: 0, deaths: 0, playTime: 0,
+  skills: ['combo'], cleared: [], finished: false, kills: 0, parries: 0, deaths: 0, playTime: 0, avatar: defaultAvatar(),
 });
 
 const int = (v: unknown, lo: number, hi: number): number | null =>
@@ -54,6 +57,7 @@ export function parseProgress(raw: string | null): Progress | null {
     p.parries = int(d.parries, 0, 1e9) ?? 0;
     p.deaths = int(d.deaths, 0, 1e9) ?? 0;
     p.playTime = typeof d.playTime === 'number' && Number.isFinite(d.playTime) ? Math.max(0, d.playTime) : 0;
+    p.avatar = parseAvatar(d.avatar);
     return p;
   } catch {
     return null;

@@ -37,7 +37,7 @@ export function buildTitlePeak(): Area {
     id: 'title', name: '', subtitle: '', group, collision: col, spawn: { x: 0, z: 0, yaw: 0 }, shrine: null, portal: null, portalTo: null, encounters: [],
     lighting: { sunColor: 0xffc592, sunIntensity: 3.4, sunDir: [-0.75, 0.3, -0.55], sky: 0xb4b8e0, ground: 0x6a5648, hemi: 0.75, env: 0.6, exposure: 1, bloom: 0.5, fogColor: 0xd9b3a4, fogDensity: 0.0052, fogShape: [-16, 0.3, 0.1, 0.6], sunGlow: 0xffa869, wind: 1 },
     sky: { top: 0x2f4a86, mid: 0xb8909c, horizon: 0xffc890, sunColor: 0xffc080, sunSize: 0.0014, stars: 0.15, clouds: 0.7, cloudLit: 0xffd9b8, cloudDark: 0x8a7aa0 },
-    lights: [{ pos: new THREE.Vector3(0.6, 1.3, 0.6), color: 0x3dffb0, intensity: 5 }], thunder: false,
+    lights: [{ pos: new THREE.Vector3(0.6, 1.3, 0.6), color: 0x3dffb0, intensity: 2 }], thunder: false,
     update: (_dt, _p, camera) => { petals.update(new THREE.Vector3(0, 0, 0)); mist.update(camera); },
   };
 }

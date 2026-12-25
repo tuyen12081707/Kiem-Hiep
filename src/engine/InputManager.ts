@@ -15,12 +15,15 @@ const HOLD: Record<string, Held> = {
   KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
   KeyV: 'guard', ShiftLeft: 'sprint', ShiftRight: 'sprint',
 };
-const BUFFER = 0.22;
+/** Nhấn sớm tối đa chừng này giây vẫn được nhận, nên nối chiêu không cần canh từng khung hình. */
+const BUFFER = 0.28;
 
 /** Bàn phím + chuột + Pointer Lock, bộ đệm phím theo thời gian mô phỏng, và tự động lưu/tải tiến trình. */
 export class InputManager {
   private readonly held = new Set<string>();
   private readonly buffer = new Map<Action, number>();
+  /** Hướng đang giữ đúng lúc nhấn, để nhấn nhanh hoặc nhấn sớm vẫn ra đúng biến chiêu. */
+  private readonly aim = new Map<Action, { f: number; r: number }>();
   private mouseGuard = false;
   private lookX = 0;
   private lookY = 0;
@@ -98,7 +101,13 @@ export class InputManager {
     if (a === 'pause' || a === 'cultivate') { this.onUiAction(a); return; }
     if (a && this.active) this.press(a);
   }
-  press(a: Action): void { this.buffer.set(a, BUFFER); }
+  press(a: Action): void { this.buffer.set(a, BUFFER); this.aim.set(a, this.direction()); }
+  /** Hướng di chuyển đang giữ: f tiến/lùi, r phải/trái. */
+  direction(): { f: number; r: number } {
+    return { f: (this.isHeld('forward') ? 1 : 0) - (this.isHeld('back') ? 1 : 0), r: (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0) };
+  }
+  /** Hướng lúc nhấn phím a. */
+  directionAt(a: Action): { f: number; r: number } { return this.aim.get(a) ?? { f: 0, r: 0 }; }
   /** Lấy phím ra khỏi bộ đệm: mỗi lần nhấn chỉ kích hoạt đúng một lần dù khung hình có 0 hay nhiều tick. */
   consume(a: Action): boolean { return this.buffer.delete(a); }
   peek(a: Action): boolean { return this.buffer.has(a); }

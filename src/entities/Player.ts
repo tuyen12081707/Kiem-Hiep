@@ -1,13 +1,15 @@
 import * as THREE from 'three';
-import { COMBAT, DASH, ELEMENTS, ELEMENT_INFO, PLAYER, PLAYER_EXECUTE, REALMS, SKILLS, UPGRADES, UPGRADE_IDS, upgradeCost } from '../core/balance';
+import { CANCEL, COMBAT, DASH, ELEMENTS, ELEMENT_INFO, MOVE, PLAYER, PLAYER_EXECUTE, REALMS, SKILLS, UPGRADES, UPGRADE_IDS, upgradeCost } from '../core/balance';
 import { clamp01, damp, wrapAngle } from '../core/math';
 import type { Element, SkillId, UpgradeId } from '../core/types';
-import { nextParryWindow, type GuardInput } from '../combat/formulas';
+import { canCancelAttack, nextParryWindow, pickMove, type GuardInput } from '../combat/formulas';
 import type { Progress } from '../engine/SaveStore';
 import { JADE } from '../fx/VfxSystem';
 import type { GameContext } from '../game/context';
 import { Actor } from './Actor';
-import { PLAYER_STYLE } from './rigStyles';
+import { defaultAvatar, type Avatar } from './Avatar';
+import { CharacterRig } from './CharacterRig';
+import { avatarStyle } from './rigStyles';
 
 type State = 'free' | 'dodge' | 'cast' | 'drink' | 'meditate';
 
@@ -32,6 +34,7 @@ export class Player extends Actor {
   private dodgeCd = 0;
   private dodgeYaw = 0;
   private dodgeMoved = 0;
+  private sinceDodge = 9;
   private sincePress = 99;
   private parryWindow: number = COMBAT.parryWindow;
   private parryOk = false;
@@ -40,7 +43,7 @@ export class Player extends Actor {
   private executeTarget: Actor | null = null;
 
   constructor(ctx: GameContext) {
-    super(ctx, PLAYER_STYLE, 'player', PLAYER.radius, PLAYER.height, JADE);
+    super(ctx, avatarStyle(defaultAvatar()), 'player', PLAYER.radius, PLAYER.height, JADE);
     this.setElement('moc');
     this.recompute(true);
   }
@@ -82,7 +85,16 @@ export class Player extends Actor {
     this.skills.add(id);
     return true;
   }
+  /** Đổi diện mạo. faceOnly chỉ nắn lưới mặt nên kéo thanh trượt vẫn mượt. */
+  setAvatar(a: Avatar, faceOnly = false): void {
+    if (faceOnly) { this.rig.applyFace(a.face); return; }
+    const old = this.rig, next = new CharacterRig(avatarStyle(a));
+    next.setVisible(old.root.visible);
+    this.replaceRig(next);
+    this.setElement(this.element);
+  }
   loadFrom(p: Progress): void {
+    this.setAvatar(p.avatar);
     this.stones = p.stones;
     this.realm = p.realm;
     Object.assign(this.upgrades, p.upgrades);
@@ -124,7 +136,7 @@ export class Player extends Actor {
   }
   /** Né sát nút: thưởng một nhịp chậm và chút nội lực. */
   onEvade(src: Actor): void {
-    if (this.evadeCd > 0 || (this.state !== 'dodge' && !this.ctx.skills.dashing)) return;
+    if (this.evadeCd > 0 || (this.state !== 'dodge' && !this.ctx.skills.dashing && !this.ctx.skills.moves.busy)) return;
     this.evadeCd = 0.6;
     this.gainMp(5);
     this.ctx.engine.slowMotion(0.22, 0.4);
@@ -176,15 +188,15 @@ export class Player extends Actor {
     else if (this.state === 'meditate') { this.state = 'free'; this.rig.stop(0.35); }
   }
   /** Tự xoay về mục tiêu hợp lý gần nhất khi ra đòn. */
-  aimAssist(range: number): void {
+  aimAssist(range: number, toward?: number, cone = 0.95): void {
     const lock = this.ctx.lockTarget;
     if (lock?.alive) { this.yaw = this.yawTo(lock.pos); return; }
-    const want = this.wish.lengthSq() > 0.01 ? Math.atan2(this.wish.x, this.wish.y) : this.yaw;
+    const want = toward ?? (this.wish.lengthSq() > 0.01 ? Math.atan2(this.wish.x, this.wish.y) : this.yaw);
     let best: Actor | null = null, score = Infinity;
     for (const e of this.ctx.enemies) {
       if (!e.alive || e.stealth > 0.5) continue;
       const d = this.distTo(e.pos), a = Math.abs(wrapAngle(this.yawTo(e.pos) - want));
-      if (d > range + e.radius || a > (d < 2.4 ? 1.7 : 0.95)) continue;
+      if (d > range + e.radius || a > (d < 2.4 ? Math.max(1.7, cone) : cone)) continue;
       const s = d + a * 2.5;
       if (s < score) { score = s; best = e; }
     }
@@ -215,12 +227,13 @@ export class Player extends Actor {
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.hurtT = Math.max(0, this.hurtT - dt);
     this.sincePress += dt;
+    this.sinceDodge += dt;
     if (!this.alive) { this.loco.speed = 0; this.guarding = false; this.gravityScale = 1; this.physics(dt); return; }
     if (this.brokenT > 0) this.brokenT = Math.max(0, this.brokenT - dt);
     this.tickPosture(this.guarding ? dt * 0.6 : dt);
     this.gainMp(this.mpRegen * dt);
 
-    const f = (input.isHeld('forward') ? 1 : 0) - (input.isHeld('back') ? 1 : 0), r = (input.isHeld('right') ? 1 : 0) - (input.isHeld('left') ? 1 : 0);
+    const { f, r } = input.direction();
     const sn = Math.sin(cam.yaw), cs = Math.cos(cam.yaw);
     this.wish.set(sn * f - cs * r, cs * f + sn * r);
     if (this.wish.lengthSq() > 1) this.wish.normalize();
@@ -236,48 +249,68 @@ export class Player extends Actor {
       if (this.stateT <= 0) { this.state = 'free'; this.armor = false; }
     }
     const executing = this.attack?.def.id === 'execute';
-    const canCancel = !stunned && !executing && this.state !== 'cast' && this.state !== 'meditate' && !skills.dashing;
-    const inActive = this.attack?.phase === 'active';
+    const canCancel = !stunned && !executing && (this.state !== 'cast' || skills.cancelable) && this.state !== 'meditate' && !skills.dashing;
+    // Cắt được động tác thừa: pha chuẩn bị, pha thu chiêu, hoặc ngay khi nhát chém đã trúng
+    const open = canCancel && canCancelAttack(this.attack?.phase ?? null, (this.attack?.hit.size ?? 0) > 0);
+    const airborne = !this.grounded && this.pos.y - this.ctx.collision.heightAt(this.pos.x, this.pos.z) > MOVE.plunge.minHeight;
+    const dodgeOpen = this.state !== 'dodge' || this.stateT < PLAYER.dodge.time * 0.55;
+    const move = (key: 'wave' | 'dash' | 'attack'): boolean => {
+      const d = input.directionAt(key), id = pickMove({ key, forward: d.f, side: d.r, airborne, dodging: this.sinceDodge < 0.22 || this.state === 'dodge', comboHits: skills.comboHits });
+      if (!id || !skills.moves.ready(id)) return false;
+      this.endAction();
+      if (id === 'comboWave') skills.spendCombo(); else skills.clearQueue();
+      return skills.moves.start(id, yawOf(d));
+    };
 
-    // Thứ tự ưu tiên: đỡ > né > tuyệt kỹ > đánh thường > uống
-    if (input.peek('guard') && canCancel && !inActive && this.state !== 'dodge') {
+    const yawOf = (d: { f: number; r: number }): number => (d.f || d.r ? Math.atan2(sn * d.f - cs * d.r, cs * d.f + sn * d.r) : moving ? wishYaw : this.yaw);
+
+    // Thứ tự ưu tiên: đỡ > né > nhảy > tuyệt kỹ > đánh thường > uống
+    if (input.peek('guard') && open && this.state !== 'dodge') {
       input.consume('guard');
       this.parryWindow = nextParryWindow(this.parryWindow, this.sincePress, this.parryOk);
       this.parryOk = false;
       this.sincePress = 0;
-      if (this.attack) { this.cancelAttack(); skills.clearQueue(); }
-      if (this.state === 'drink') { this.state = 'free'; this.rig.stop(0.08); }
+      this.endAction();
+      skills.clearQueue();
       const lock = this.ctx.lockTarget;
       if (lock) this.yaw = this.yawTo(lock.pos); else this.faceNearestThreat();
     }
     this.guarding = input.isHeld('guard') && canCancel && this.state === 'free' && !this.attack;
 
-    if (canCancel && !inActive && this.state !== 'dodge' && this.dodgeCd <= 0 && input.consume('dodge')) this.startDodge(moving ? wishYaw : this.yaw + Math.PI);
-    if (!stunned && !executing && this.state !== 'cast' && this.state !== 'meditate' && !skills.dashing && input.consume('dash')) {
-      if (skills.startDash(moving ? wishYaw : this.yaw)) { this.state = 'cast'; this.stateT = DASH.time; this.guarding = false; }
+    if (open && this.state !== 'dodge' && this.dodgeCd <= 0 && input.consume('dodge')) { this.endAction(); const d = input.directionAt('dodge'); this.startDodge(d.f || d.r || moving ? yawOf(d) : this.yaw + Math.PI); }
+    if (open && dodgeOpen && input.peek('jump') && (this.grounded || this.airJumps > 0)) {
+      input.consume('jump');
+      this.endAction();
+      skills.clearQueue();
+      this.jump(moving);
     }
-    if (canCancel && !inActive && this.state !== 'dodge') {
+    if (canCancel && input.peek('dash')) {
+      input.consume('dash');
+      if (!move('dash') && skills.startDash(yawOf(input.directionAt('dash')))) { this.state = 'cast'; this.stateT = DASH.time; this.guarding = false; }
+    }
+    if (open && dodgeOpen) {
       if (input.consume('swords')) skills.swords();
-      else if (input.consume('wave')) skills.wave();
+      else if (input.consume('wave')) { if (!move('wave')) skills.wave(); }
       else if (input.consume('attack')) {
-        if (this.state === 'drink') { this.state = 'free'; this.rig.stop(0.05); }
         const t = this.attack ? null : this.findExecutable();
-        if (t) this.startExecute(t); else skills.combo();
+        if (t) { this.endAction(); this.startExecute(t); }
+        else if (!move('attack')) { if (this.state !== 'free') this.endAction(); skills.combo(); }
       }
       if (input.consume('potion') && this.state === 'free' && !this.attack && this.grounded) this.startDrink();
-      if (this.state === 'free' && !this.attack && input.peek('jump') && (this.grounded || this.airJumps > 0)) {
-        input.consume('jump');
-        this.jump();
-      }
-    } else if (inActive && input.consume('attack')) skills.combo();
+    } else if (canCancel && this.attack?.phase === 'active' && this.attack.def.id.startsWith('combo') && input.consume('attack')) skills.combo();
 
     // Đòn đánh
     if (this.attack) {
       if (executing && this.executeTarget?.alive) this.yaw = this.yawTo(this.executeTarget.pos);
-      this.tickAttack(dt);
+      const id = this.attack.def.id;
+      skills.moves.onPhase(id, this.tickAttack(dt));
       skills.tryChain();
+      // Đang giữ phím chạy thì bỏ phần thu chiêu, bước đi luôn
+      const a = this.attack as typeof this.attack | null;
+      if (a && moving && !executing && !skills.chaining && a.phase === 'recovery' && a.t > a.windup + a.active + a.recovery * CANCEL.moveAfter) { this.cancelAttack(); this.velocity.set(this.wish.x, this.wish.y).multiplyScalar(PLAYER.run * 0.6); }
     }
-    this.gravityScale = this.attack && !this.grounded && this.vy < 1 ? 0.22 : 1;
+    const plunging = this.attack?.def.id === 'airStrike';
+    this.gravityScale = plunging ? (this.attack?.phase === 'active' ? MOVE.plunge.gravity : 1) : this.attack && !this.grounded && this.vy < 1 ? 0.22 : 1;
 
     if (this.state === 'dodge') this.tickDodge();
     if (this.state === 'drink' && !this.drank && this.stateT < PLAYER.potionTime * 0.45) {
@@ -295,8 +328,9 @@ export class Player extends Actor {
     const { input, lockTarget } = this.ctx;
     const free = !stunned && !this.attack && (this.state === 'free' || this.state === 'drink') && !this.ctx.skills.dashing;
     const sprint = input.isHeld('sprint') && moving && !this.guarding && this.state === 'free';
-    const max = !free ? 0 : this.guarding || this.state === 'drink' ? PLAYER.walk : sprint ? PLAYER.sprint : PLAYER.run;
-    const k = this.grounded ? PLAYER.accel : 4;
+    const drift = !stunned && this.attack !== null && this.attack.def.id.startsWith('combo');
+    const max = drift ? PLAYER.run * CANCEL.attackDrift : !free ? 0 : this.guarding || this.state === 'drink' ? PLAYER.walk : sprint ? PLAYER.sprint : PLAYER.run;
+    const k = this.grounded ? PLAYER.accel : PLAYER.airAccel;
     this.velocity.x = damp(this.velocity.x, this.wish.x * max, k, dt);
     this.velocity.y = damp(this.velocity.y, this.wish.y * max, k, dt);
     const speed = this.velocity.length();
@@ -319,7 +353,15 @@ export class Player extends Actor {
     for (const e of this.ctx.enemies) { const k = this.distTo(e.pos); if (e.alive && k < d) { d = k; best = e; } }
     if (best) this.yaw = this.yawTo(best.pos);
   }
-  private jump(): void {
+  /** Kết thúc ngay việc đang làm (đòn đánh, thu chiêu, uống, né) để nhường cho thao tác mới. */
+  private endAction(): void {
+    if (this.attack || this.state !== 'free') { this.cancelAttack(); this.rig.setGlow(0); }
+    this.state = 'free';
+    this.armor = false;
+  }
+  private jump(moving: boolean): void {
+    // Giữ đà chạy khi bật lên giữa đòn đánh
+    if (moving) this.velocity.set(this.wish.x, this.wish.y).multiplyScalar(Math.max(this.velocity.length(), PLAYER.run * 0.95));
     if (!this.grounded) { this.airJumps--; this.ctx.vfx.ring(this.pos.x, this.pos.y - 0.1, this.pos.z, 1.1, JADE, 0.35); }
     else this.ctx.vfx.dust(this.pos.x, this.pos.y, this.pos.z, 6, 1, DUST2, 0.25);
     this.vy = PLAYER.jump;
@@ -333,6 +375,7 @@ export class Player extends Actor {
     this.stateT = PLAYER.dodge.time;
     this.dodgeYaw = yaw;
     this.dodgeMoved = 0;
+    this.sinceDodge = 0;
     this.dodgeCd = PLAYER.dodge.time + PLAYER.dodge.cooldown;
     this.invuln = Math.max(this.invuln, PLAYER.dodge.iframes);
     if (!this.ctx.lockTarget && Math.abs(wrapAngle(yaw - this.yaw)) < 2.4) this.yaw = yaw;
@@ -341,6 +384,7 @@ export class Player extends Actor {
     this.ctx.vfx.dust(this.pos.x, this.pos.y, this.pos.z, 7, 1.3, DUST2, 0.28);
   }
   private tickDodge(): void {
+    this.sinceDodge = 0;
     const k = clamp01(1 - this.stateT / PLAYER.dodge.time), want = PLAYER.dodge.distance * (1 - (1 - k) ** 2.2), d = want - this.dodgeMoved;
     this.dodgeMoved = want;
     this.moveBy(Math.sin(this.dodgeYaw) * d, Math.cos(this.dodgeYaw) * d);

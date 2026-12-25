@@ -13,7 +13,7 @@ export interface ClipKey { u: number; pose: PoseKey; ease?: 'in' | 'out' | 'io' 
 export const POSE_SIZE = JOINTS.length * 3 + 2;
 
 export const STAND: PoseKey = {
-  shR: [0.12, 0, -0.2], elR: [-0.28, 0, 0], haR: [0.62, 0, 0], shL: [0.1, 0, 0.2], elL: [-0.3, 0, 0],
+  shR: [0.12, 0, -0.33], elR: [-0.28, 0, 0], haR: [0.62, 0, 0], shL: [0.1, 0, 0.33], elL: [-0.3, 0, 0],
   thR: [-0.06, 0, -0.07], knR: [0.1, 0, 0], thL: [0.05, 0, 0.07], knL: [0.08, 0, 0],
 };
 const LUNGE_R: PoseKey = { thR: [-0.85, 0, -0.08], knR: [0.8, 0, 0], thL: [0.62, 0, 0.1], knL: [0.25, 0, 0], ftL: [0.5, 0, 0], hy: -0.17 };
@@ -154,6 +154,25 @@ export const CLIPS: Record<ClipName, ClipKey[]> = {
     { u: 0, pose: STAND }, { u: 0.42, ease: 'io', pose: { ...SLAM_DOWN, shR: [0.6, 0, -0.4], shL: [0.6, 0, 0.4], hy: -0.4 } },
     { u: 0.8, ease: 'out', pose: { ...SLAM_UP, by: 2.7, thR: [-1.3, 0, 0], knR: [1.6, 0, 0], thL: [-0.4, 0, 0], knL: [1.4, 0, 0] } },
     { u: 1, ease: 'in', pose: { ...SLAM_UP, by: 1.9 } }, { u: 1.5, ease: 'in', pose: { ...SLAM_DOWN, by: 0 } }, { u: 2.5, pose: SLAM_DOWN }, { u: 3, ease: 'io', pose: STAND },
+  ],
+  backflip: [
+    { u: 0, pose: { ...WIDE, spine: [0.3, 0, 0], chest: [0.25, 0, 0], shR: [0.5, 0, -0.5], elR: [-0.5, 0, 0], haR: [1, 0, 0], shL: [0.5, 0, 0.5], elL: [-0.5, 0, 0], hy: -0.3 } },
+    { u: 1.1, ease: 'in', pose: { hips: [-2.5, 0, 0], spine: [0.35, -0.3, 0], chest: [0.3, -0.4, 0], thR: [-1.5, 0, -0.1], knR: [1.7, 0, 0], thL: [-1.2, 0, 0.1], knL: [1.5, 0, 0], shR: [-1.6, 0.8, 0], elR: [-0.8, 0, 0], haR: [1.3, 0, 0], shL: [-0.6, 0, 0.9], elL: [-0.5, 0, 0] } },
+    { u: 2.1, ease: 'out', pose: { hips: [-5.7, 0, 0], spine: [0.1, 0.3, 0], chest: [0.1, 0.5, 0], thR: [-1.0, 0, -0.15], knR: [1.1, 0, 0], thL: [-0.5, 0, 0.15], knL: [0.9, 0, 0], shR: [-1.4, -1.0, 0], elR: [-0.05, 0, 0], haR: [1.4, 0, 0], shL: [0.3, 0, 1.1], elL: [-0.3, 0, 0] } },
+    { u: 3, ease: 'io', pose: { ...STAND, ...WIDE, hips: [-Math.PI * 2, 0, 0], hy: -0.2 } },
+  ],
+  plunge: [
+    { u: 0, pose: { ...STAND, thR: [-0.9, 0, 0], knR: [1.2, 0, 0], thL: [-0.3, 0, 0], knL: [0.9, 0, 0] } },
+    { u: 1, ease: 'out', pose: { spine: [-0.15, 0, 0], chest: [-0.2, 0, 0], head: [0.3, 0, 0], shR: [-2.7, 0.25, 0], elR: [-0.9, 0, 0], haR: [2.2, 0, 0], shL: [-2.7, -0.25, 0], elL: [-0.9, 0, 0], thR: [-1.2, 0, 0], knR: [1.7, 0, 0], thL: [-0.2, 0, 0], knL: [1.3, 0, 0] } },
+    { u: 1.35, ease: 'in', pose: { spine: [0.3, 0, 0], chest: [0.35, 0, 0], head: [-0.2, 0, 0], shR: [-1.1, 0.35, 0], elR: [-0.35, 0, 0], haR: [2.5, 0, 0], shL: [-1.1, -0.35, 0], elL: [-0.45, 0, 0], thR: [-1.1, 0, 0], knR: [1.5, 0, 0], thL: [0.2, 0, 0], knL: [1.0, 0, 0] } },
+    { u: 2, pose: { spine: [0.3, 0, 0], chest: [0.35, 0, 0], head: [-0.2, 0, 0], shR: [-1.1, 0.35, 0], elR: [-0.35, 0, 0], haR: [2.5, 0, 0], shL: [-1.1, -0.35, 0], elL: [-0.45, 0, 0], thR: [-1.1, 0, 0], knR: [1.5, 0, 0], thL: [0.2, 0, 0], knL: [1.0, 0, 0] } },
+    { u: 2.15, ease: 'out', pose: { ...SLAM_DOWN, shR: [-0.75, 0.2, 0], haR: [2.2, 0, 0], shL: [0.4, 0, 0.9] } },
+    { u: 3, ease: 'io', pose: STAND },
+  ],
+  retreat: [
+    { u: 0, pose: { ...LUNGE_R, spine: [-0.1, 0, 0], chest: [0.1, -0.4, 0], shR: [-1.2, 0.6, 0], elR: [-1.2, 0, 0], haR: [0.4, 0, 0.8], shL: [-0.6, 0, 0.4], elL: [-1.2, 0, 0], hy: -0.3 } },
+    { u: 2, ease: 'out', pose: { ...LUNGE_L, spine: [0.25, 0, 0], chest: [0.2, -0.3, 0], head: [-0.2, 0.3, 0], shR: [0.5, 0, -0.9], elR: [-0.2, 0, 0], haR: [1.3, 0, 0], shL: [-0.9, 0, 0.5], elL: [-0.8, 0, 0], hy: -0.34 } },
+    { u: 3, ease: 'io', pose: STAND },
   ],
   spin: [
     { u: 0, pose: STAND },
