@@ -1,0 +1,10 @@
+// Chạy thử: npx wrangler dev -c server/wrangler.jsonc    Đưa lên: npx wrangler deploy -c server/wrangler.jsonc (cần đăng nhập Cloudflare)
+{
+  "name": "than-kiem-luc-so-tu-si",
+  "main": "worker.ts",
+  "compatibility_date": "2026-01-01",
+  "durable_objects": { "bindings": [{ "name": "REALM", "class_name": "RealmRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RealmRoom"] }],
+  // Chỉ trang này được gọi từ trình duyệt. Thêm tên miền thì ngăn bằng dấu phẩy
+  "vars": { "ORIGINS": "https://kiem-hiep-dbd57.web.app" }
+}

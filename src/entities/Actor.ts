@@ -6,6 +6,7 @@ import type { GuardInput } from '../combat/formulas';
 import { postureRegenRate } from '../combat/formulas';
 import { SlashTrail } from '../fx/VfxSystem';
 import type { GameContext } from '../game/context';
+import { ensureModel, hasModel } from './CharacterModels';
 import { CharacterRig, type Locomotion, type RigStyle } from './CharacterRig';
 
 export interface BladeSample { b0: THREE.Vector3; t0: THREE.Vector3; b1: THREE.Vector3; t1: THREE.Vector3 }
@@ -57,7 +58,17 @@ export abstract class Actor {
     this.trail = new SlashTrail(trailColor);
     this.mountRig();
     ctx.engine.scene.add(this.trail.mesh);
+    // Mẫu chưa nạp: đang mặc tạm mẫu có sẵn, về tới nơi thì thay
+    if (!hasModel(style.model)) void ensureModel(style.model).then((ok) => {
+      const old = this.rig;
+      if (!ok || this.scrapped || old.style !== style) return;
+      const next = new CharacterRig(style);
+      next.setVisible(old.root.visible); next.dissolve.value = old.dissolve.value; next.lift = old.lift;
+      if (old.bare) next.unarm();
+      this.replaceRig(next);
+    });
   }
+  private scrapped = false;
   /** Thay ngoại hình tại chỗ. Dựng rig mới trước khi hủy rig cũ để shader không phải compile lại. */
   protected replaceRig(next: CharacterRig): void {
     const old = this.rig;
@@ -173,7 +184,7 @@ export abstract class Actor {
   abstract onHurt(from: THREE.Vector3, damage: number, heavy: boolean): void;
   abstract onDeath(): void;
   /** Chặn sát thương vượt mốc (ví dụ mốc chuyển giai đoạn của Boss). */
-  limitDamage(d: number): number { return d; }
+  limitDamage(d: number, _src: Actor | null = null): number { return d; }
 
   private syncRig(): void {
     this.rig.root.position.copy(this.pos);
@@ -206,6 +217,7 @@ export abstract class Actor {
     this.trail.update(dt);
   }
   dispose(): void {
+    this.scrapped = true;
     this.ctx.vfx.releaseGhosts();
     this.rig.dispose();
     this.trail.dispose();

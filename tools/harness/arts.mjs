@@ -5,20 +5,21 @@ import { IMMORTAL, open, report, state } from './browser.mjs';
 const half = process.argv[2] ?? ''; // 'chieu' hoặc 'bidong', bỏ trống thì chạy cả hai
 const r = report('thần thông'), { browser, page, logs } = await open({ save: { ...IMMORTAL, realm: 5 } });
 const shot = await arena(page);
+await page.evaluate(() => { T.g.player.roaming = true; }); // thử từng thần thông, không giới hạn bốn chiêu mang theo
 const own = await page.evaluate(() => [...T.g.player.skills]);
 r.check(['fly', 'dharma', 'palm', 'domain'].every((s) => own.includes(s)), 'bản lưu đủ cảnh giới thì có thần thông tặng kèm', own.join(' '));
 
 if (half !== 'bidong') {
 // [id, phím, khoảng cách, tick chụp ảnh, tick chờ tiếp]
-for (const [id, key, dist, peak, rest] of [['talisman', 'KeyX', 5, 26, 60], ['thunder', 'KeyZ', 5, 28, 60], ['array', 'KeyB', 5, 70, 200], ['palm', 'KeyY', 6, 44, 60], ['domain', 'KeyU', 5, 90, 400], ['swords', 'KeyR', 4, 50, 140]]) {
-  await page.evaluate(([key, dist, peak]) => { const f = T.reset(dist, 3); T.f = { foes: f, hp: f.map((e) => e.hp), mp: T.g.player.mp }; T.tap(key); T.step(peak); }, [key, dist, peak]);
+for (const [id, key, dist, peak, rest] of [['talisman', 'talisman', 5, 26, 60], ['thunder', 'thunder', 5, 28, 60], ['array', 'array', 5, 70, 200], ['palm', 'palm', 6, 44, 60], ['domain', 'domain', 5, 90, 400], ['swords', 'KeyR', 4, 50, 140]]) {
+  await page.evaluate(([key, dist, peak]) => { const f = T.reset(dist, 3); T.f = { foes: f, hp: f.map((e) => e.hp), mp: T.g.player.mp }; T.art(key); T.step(peak); }, [key, dist, peak]);
   await shot(`art_${id}`);
   if (id === 'palm' || id === 'swords') { await page.evaluate((n) => T.step(n), id === 'palm' ? 14 : 34); await shot(`art_${id}2`); }
   const b = await page.evaluate((rest) => { T.step(rest + 60); const p = T.g.player; return { dmg: T.f.foes.map((e, i) => Math.round(T.f.hp[i] - e.hp)), used: [...T.used], free: p.state === 'free', busy: T.g.skills.arts.busy, held: T.g.spells.swords.filter((s) => s.state !== 'free').length }; }, rest);
   r.check(b.dmg.some((d) => d > 0) && b.free && !b.busy && b.held === 0, id, JSON.stringify(b));
 }
 // Pháp tướng: cùng một nhát chém phải đau hơn
-const dh = await page.evaluate(() => { const hit = (on) => { const [e] = T.reset(2); if (on) { T.tap('KeyN'); T.step(80); } const hp = e.hp; T.tap('LMB'); T.step(40); return Math.round(hp - e.hp); }; const plain = hit(false), big = hit(true); T.tap('LMB'); T.step(12); return { plain, big, left: T.g.skills.arts.dharmaLeft }; });
+const dh = await page.evaluate(() => { const hit = (on) => { const [e] = T.reset(2); if (on) { T.art('dharma'); T.step(80); } const hp = e.hp; T.tap('LMB'); T.step(40); return Math.round(hp - e.hp); }; const plain = hit(false), big = hit(true); T.tap('LMB'); T.step(12); return { plain, big, left: T.g.skills.arts.dharmaLeft }; });
 await shot('art_dharma');
 r.check(dh.big > dh.plain * 1.3 && dh.left > 0, 'pháp tướng chém kèm', JSON.stringify(dh));
 r.check(await page.evaluate(() => { T.step(1100); return T.g.skills.arts.dharmaLeft === 0; }), 'pháp tướng tự tan');
@@ -43,7 +44,7 @@ const pas = await page.evaluate(() => {
   const p = T.g.player, C = T.g.combat, S = { id: 'x', kind: 'normal', damage: 1, posture: 1, knockback: 0, hitStop: 0, ranged: true };
   const [e] = T.reset(6); p.shield = p.maxShield; const hp = p.hp, sh = p.shield; C.strike(e, p, S, 0.2, p.center()); const ward = { hp: hp - p.hp, sh: sh - p.shield };
   p.shield = 0; p.invuln = 0; p.rebirth = true; p.hp = 5; C.strike(e, p, S, 50, p.center()); const reborn = { alive: p.alive, k: p.hp / p.maxHp, left: p.rebirth };
-  const slow = (T.step(200), T.reset(3), T.tap('KeyU'), T.step(60), T.g.skills.arts.slowOf(T.g.enemies[0]));
+  const slow = (T.step(200), T.reset(3), T.art('domain'), T.step(60), T.g.skills.arts.slowOf(T.g.enemies[0]));
   T.reset(9, 0); p.hp = p.maxHp; T.g.skills.arts.tribulation(5, 0, () => {}); let low = 1; for (let i = 0; i < 700; i++) { T.step(1); low = Math.min(low, p.hp / p.maxHp); }
   const stand = { low, alive: p.alive, over: !T.g.skills.arts.inTrial }; p.hp = 2; T.g.skills.arts.tribulation(9, 0, () => {}); T.step(700);
   return { ward, reborn, slow, stand, frail: p.alive && p.hp >= 1 };

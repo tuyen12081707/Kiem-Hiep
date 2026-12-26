@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp01 } from '../core/math';
 import { fxMaterial } from '../engine/materials';
+import { birdGeometry, foxGeometry, dragonGeometry, lotusGeometry, shardGeometry } from './shapes';
 import { Showpieces, type ShowId } from './Showpiece';
 
 /** Vừa phát sáng vừa che bớt nền phía sau, nên chiêu vẫn rõ màu giữa cảnh sáng thay vì cháy trắng. */
 const GLAZE: THREE.ShaderMaterialParameters = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
 const DOWN = new THREE.Vector3(0, -1, 0);
+/** Chèn đoạn uốn lượn vào vertex shader chung. P là đỉnh trước khi biến đổi. */
+const WAVY = (vs: string, body: string): string => vs.replace('void main(){', 'uniform float uSeed,uTime; void main(){').replace('vUv=uv;', `vUv=uv; vec3 P=position; ${body}`).replaceAll('vec4(position,1.)', 'vec4(P,1.)').replaceAll('vec4(position,1.0)', 'vec4(P,1.0)');
 const SWARM = 96, BOLT_PTS = 26, BOLT_ARMS = 4;
 
 interface Sword { state: 'free' | 'held' | 'fly' | 'fade'; t: number; dur: number; delay: number; scale: number; from: THREE.Vector3; to: THREE.Vector3; pos: THREE.Vector3; dir: THREE.Vector3; color: THREE.Color; hit: ((p: THREE.Vector3) => void) | null }
@@ -50,6 +53,11 @@ export class SpellFx {
   private readonly domes: Fx[] = [];
   private readonly bolts: Bolt[] = [];
   private readonly papers: Fx[] = [];
+  private readonly lotuses: Fx[] = [];
+  private readonly shards: Fx[] = [];
+  private readonly dragons: Fx[] = [];
+  private readonly birds: Fx[] = [];
+  private readonly foxes: Fx[] = [];
   private readonly hand: Fx;
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
@@ -109,6 +117,18 @@ export class SpellFx {
     // Lá phù: giấy vàng, chữ son
     pool(this.papers, 8, () => new THREE.PlaneGeometry(0.42, 0.94, 1, 6), `${RUNE} void main(){ vec2 p=(vUv-.5)*vec2(2.,4.6); float e=max(abs(vUv.x-.5)*2.,abs(vUv.y-.5)*2.); float in_=0.; for(int i=0;i<3;i++) in_=max(in_,glyph((p-vec2(0.,(float(i)-1.)*1.35))*1.35,uSeed+float(i)*3.));
       in_=max(in_,smoothstep(.05,.02,abs(e-.86))); vec3 c=mix(vec3(.80,.52,.13),vec3(.55,.02,.01),in_)+uCol*(in_*.35+.06+.06*sin(uTime*18.+uSeed)); gl_FragColor=vec4(c*uA,uA); }`, 7);
+    // Sen, băng thứ, rồng, phượng của các bí kỹ
+    pool(this.lotuses, 3, lotusGeometry, `void main(){ float y=clamp(vUv.y,0.,1.), rim=smoothstep(.28,.5,abs(vUv.x-.5)); float vein=.75+.25*sin(vUv.x*42.); vec3 V=normalize(cameraPosition-vWPos); float f=pow(1.-abs(dot(normalize(vN),V)),1.5);
+      vec3 c=uCol*(.28+.6*y+.45*rim+.3*f)*vein+vec3(.32,.22,.1)*pow(1.-y,3.); float a=(.5+.4*rim+.2*f)*uA; gl_FragColor=vec4(c*a,a); }`, 6);
+    pool(this.shards, 12, shardGeometry, `void main(){ vec3 V=normalize(cameraPosition-vWPos), N=normalize(vN); float f=pow(1.-abs(dot(N,V)),1.6), y=clamp(vUv.y,0.,1.); float n=vn2(vec2(vUv.x*9.,vWPos.y*3.+uSeed)); vec3 c=uCol*(.22+.5*f+.35*n*y)+vec3(.5,.6,.65)*(pow(f,3.)*.7+step(.86,n)*.25); float a=(.62+.3*f)*uA; gl_FragColor=vec4(c*a,a); }`, 5);
+    pool(this.dragons, 2, dragonGeometry, `void main(){ vec3 V=normalize(cameraPosition-vWPos), N=normalize(vN); float f=pow(1.-abs(dot(N,V)),1.5), t=clamp(vUv.y,0.,1.); vec2 g=vec2(vUv.x*11.,t*62.); g.x+=mod(floor(g.y),2.)*.5; vec2 q=fract(g)-.5; float scale=vUv.x<.95?smoothstep(.5,.2,length(q)):.6;
+      float horn=step(1.5,vUv.x), lit=.35+.4*max(N.y,0.); vec3 c=mix(uCol*(.24+.42*scale*lit+.62*f),vec3(1.,.72,.3)*(.42+.4*f),horn); float a=(.86-.3*t)*smoothstep(1.,.86,t)*uA; gl_FragColor=vec4(c*a,a); }`, 6);
+    for (const d of this.dragons) { const m = d.mesh.material as THREE.ShaderMaterial; m.vertexShader = WAVY(m.vertexShader, 'float k=max(-position.z,0.); P.x+=sin(k*1.15-uTime*7.+uSeed)*.62*smoothstep(.2,2.2,k); P.y+=cos(k*.95-uTime*5.5)*.42*smoothstep(.2,2.4,k);'); }
+    pool(this.birds, 13, birdGeometry, `void main(){ float body=step(1.,vUv.x), y=clamp(vUv.y,0.,1.); float barb=.6+.4*smoothstep(.12,.4,abs(fract(vUv.x*11.+y*.8)-.5)); float n=fbm2(vec2(vUv.x*5.,y*5.+uTime*3.)); float a=mix((.35+.65*y)*barb*(.6+.7*n),.95,body)*uA; vec3 c=uCol*(.4+.5*y)+vec3(.42,.3,.12)*pow(max(y,body),3.); gl_FragColor=vec4(c*a,a*.85); }`, 7);
+    // Hồ ly ánh linh khí: viền sáng, đuôi tan thành khói
+    pool(this.foxes, 10, foxGeometry, `void main(){ vec3 V=normalize(cameraPosition-vWPos), N=normalize(vN); float f=pow(1.-abs(dot(N,V)),1.4), y=clamp(vUv.y,0.,1.), eye=step(1.,vUv.x), n=fbm2(vec2(vWPos.x*5.+uSeed,vWPos.y*5.-uTime*2.)); float a=mix(smoothstep(.0,.5,y+n*.5-.12)*(.5+.5*f),1.,eye)*uA; vec3 c=mix(uCol*(.32+.95*f+.3*n*(1.-y))+vec3(.1)*max(N.y,0.),vec3(1.2,1.1,.8),eye); gl_FragColor=vec4(c*a,a*.9); }`, 6);
+    for (const d of this.foxes) { const m = d.mesh.material as THREE.ShaderMaterial; m.vertexShader = WAVY(m.vertexShader, 'float back=max(-P.z-.15,0.), run=uTime*13.+uSeed; P.x+=sin(run*.6-back*4.)*.16*back; P.y+=sin(run-P.z*2.6)*.07*step(-.1,P.y)+(P.y<-.02?sin(run+P.z*5.)*.1:0.);'); }
+    for (const d of this.birds) { const m = d.mesh.material as THREE.ShaderMaterial; m.vertexShader = WAVY(m.vertexShader, 'float wing=abs(P.x), flap=sin(uTime*11.+uSeed); P.y+=wing*wing*.75*flap; P.x*=1.-.16*wing*abs(flap);'); }
     const hands: Fx[] = [];
     pool(hands, 1, handGeometry, `void main(){ vec3 V=normalize(cameraPosition-vWPos), N=normalize(vN); float f=pow(1.-abs(dot(N,V)),1.7); float n=fbm3(vWPos*1.6+vec3(0.,uTime*1.4,0.)); float ln=smoothstep(.05,.0,abs(n-.5))*.8;
       float lit=.25+.35*max(N.y,0.)+.3*max(-N.y,0.); gl_FragColor=vec4((uCol*(lit*.75+f*.75+ln*.6)+vec3(.35,.3,.2)*pow(f,4.))*uA,(.62+.3*f)*uA); }`, 6);
@@ -207,12 +227,37 @@ export class SpellFx {
     const f = this.begin(this.papers, c, 0.3, true), id = f.mesh.userData.id;
     return { set: (p, yaw, roll) => { if (f.mesh.userData.id === id) { f.mesh.position.copy(p); f.mesh.rotation.set(-0.5, yaw, roll, 'YXZ'); } }, end: () => { if (f.mesh.userData.id === id) f.mesh.visible = false; } };
   }
+  /** Linh thú nhỏ do nơi khác lái đi, cùng cách dùng với lá phù. */
+  beast(kind: 'fox' | 'bird', c: THREE.Color, size: number): { set(p: THREE.Vector3, yaw: number, roll: number): void; end(): void } {
+    const f = this.begin(kind === 'fox' ? this.foxes : this.birds, c, 0.3, true), id = f.mesh.userData.id;
+    f.mesh.userData.path = null; f.mesh.scale.setScalar(size);
+    return { set: (p, yaw, roll) => { if (f.mesh.userData.id === id) { f.mesh.position.copy(p); f.mesh.rotation.set(0, yaw, roll, 'YXZ'); } }, end: () => { if (f.mesh.userData.id === id && f.hold) { f.hold = false; f.t = 0.2; } } };
+  }
   /** Bàn tay khổng lồ hạ từ độ cao h xuống đất trong dur giây rồi tan. */
   bigHand(x: number, y: number, z: number, yaw: number, size: number, h: number, c: THREE.Color, dur: number): void {
     const f = this.hand;
     this.begin([f], c, dur + 0.55, false);
     f.mesh.position.set(x, y, z); f.mesh.rotation.set(-1.25, yaw, 0, 'YXZ'); f.mesh.scale.setScalar(size);
     f.mesh.userData.fall = { y, h, land: dur, size };
+  }
+  /** Đóa sen nở trên mặt đất rồi tan. */
+  lotus(x: number, z: number, radius: number, c: THREE.Color, dur: number): void {
+    const f = this.begin(this.lotuses, c, dur, false);
+    f.mesh.position.set(x, this.ground(x, z) + 0.08, z); f.mesh.rotation.y = x * 3.1 + z; f.mesh.userData.size = radius;
+  }
+  /** Cụm mũi nhọn đâm lên khỏi mặt đất: băng thứ, gai rễ. */
+  shard(x: number, z: number, height: number, c: THREE.Color, dur: number): void {
+    const f = this.begin(this.shards, c, dur, false);
+    f.mesh.position.set(x, this.ground(x, z) - 0.05, z); f.mesh.rotation.y = x * 7.7 + z * 3.3; f.mesh.userData.size = height;
+  }
+  /** Rồng bay thẳng từ a tới b. */
+  dragon(a: THREE.Vector3, b: THREE.Vector3, size: number, c: THREE.Color, dur: number): void { this.fly(this.dragons, a, b, size, c, dur); }
+  /** Linh điểu lao từ a tới b. */
+  bird(a: THREE.Vector3, b: THREE.Vector3, size: number, c: THREE.Color, dur: number): void { this.fly(this.birds, a, b, size, c, dur); }
+  private fly(list: Fx[], a: THREE.Vector3, b: THREE.Vector3, size: number, c: THREE.Color, dur: number): void {
+    const f = this.begin(list, c, dur, false);
+    f.mesh.position.copy(a); f.mesh.scale.setScalar(size); f.mesh.rotation.set(-Math.atan2(b.y - a.y, Math.hypot(b.x - a.x, b.z - a.z)), Math.atan2(b.x - a.x, b.z - a.z), 0, 'YXZ');
+    f.mesh.userData.path = { a: a.clone(), b: b.clone() };
   }
   /** Tia sét từ a tới b, rung liên tục tới khi tắt. */
   bolt(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Color, width = 0.32, dur = 0.34): void {
@@ -279,6 +324,20 @@ export class SpellFx {
       if (fall) { const a = clamp01(f.t / fall.land), e = a ** 2.6; f.mesh.position.y = fall.y + fall.size * 0.2 + fall.h * (1 - e); f.mesh.scale.setScalar(fall.size * (0.35 + 0.65 * Math.min(1, a * 2.2))); }
       if (!f.hold && f.t >= f.dur) f.mesh.visible = false;
     }
+    for (const list of [this.lotuses, this.shards, this.dragons, this.birds, this.foxes]) for (const f of list) {
+      if (!f.mesh.visible) continue;
+      f.t += dt;
+      if (f.hold) { f.u.uA.value = Math.min(1, f.t / 0.15); continue; }
+      const k = clamp01(f.t / f.dur), path = f.mesh.userData.path as { a: THREE.Vector3; b: THREE.Vector3 } | undefined, size = f.mesh.userData.size as number;
+      f.u.uT.value = k;
+      f.u.uA.value = Math.min(1, k / 0.1) * Math.min(1, (1 - k) / (path ? 0.16 : 0.3));
+      if (path) f.mesh.position.lerpVectors(path.a, path.b, k);
+      // Sen bung cánh từ nụ, băng thứ đâm vọt lên
+      else if (list === this.birds || list === this.foxes) { /* đang tan tại chỗ */ }
+      else if (list === this.lotuses) { const o = 1 - (1 - Math.min(1, f.t / 0.32)) ** 3; f.mesh.scale.set(size * (0.35 + 0.65 * o), size * (1.5 - 0.75 * o), size * (0.35 + 0.65 * o)); }
+      else { const o = Math.min(1, f.t / 0.09), w = size * 0.8 * (0.6 + 0.4 * o); f.mesh.scale.set(w, size * o * (1 - 0.35 * Math.max(0, k - 0.75) * 4), w); }
+      if (f.t >= f.dur) f.mesh.visible = false;
+    }
     for (const b of this.bolts) {
       if (!b.mesh.visible) continue;
       b.t += dt; b.next -= dt;
@@ -292,6 +351,6 @@ export class SpellFx {
   clear(): void {
     this.shows.clear();
     for (const s of this.swords) { s.state = 'free'; s.hit = null; }
-    for (const list of [this.runes, this.pillars, this.domes, this.papers, [this.hand], this.bolts]) for (const f of list) f.mesh.visible = false;
+    for (const list of [this.runes, this.pillars, this.domes, this.papers, this.lotuses, this.shards, this.dragons, this.birds, this.foxes, [this.hand], this.bolts]) for (const f of list) f.mesh.visible = false;
   }
 }

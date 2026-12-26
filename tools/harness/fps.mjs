@@ -2,10 +2,11 @@
 import { IMMORTAL, open, report, state } from './browser.mjs';
 
 // Mặc định màn 1080p; `node fps.mjs retina` đo màn MacBook mật độ điểm ảnh gấp đôi
-const retina = process.argv[2] === 'retina', r = report(retina ? 'mượt retina' : 'mượt 1080p');
-const { browser, page, logs } = await open({ save: IMMORTAL, ...(retina ? { width: 1710, height: 1112, dpr: 2 } : { width: 1920, height: 1080 }) });
+// `node fps.mjs mtien` đo một màn hành trình
+const arg = process.argv[2] ?? '', retina = arg === 'retina', story = /^m[a-z]+$/.test(arg) ? arg : '', r = report(retina ? 'mượt retina' : `mượt 1080p${story && ` ${story}`}`), all = 'mtrai msong mtuyet mcot msa mlo mloi mcung mhoang mtien'.split(' ');
+const { browser, page, logs } = await open({ save: story ? { ...IMMORTAL, path: 'kiem', roots: { els: ['kim'], odd: null }, talents: [], pills: 0, seed: 7, name: 'Đo Nhịp', loops: 1, trips: Object.fromEntries(all.map((k) => [k, 1])) } : IMMORTAL, ...(retina ? { width: 1710, height: 1112, dpr: 2 } : { width: 1920, height: 1080 }) });
 await state(page, 'title');
-await page.click('text=Tiếp Tục');
+if (story) await page.evaluate((c) => __game.stage(c), story); else await page.click('text=Tiếp Tục');
 await state(page, 'playing');
 await page.waitForTimeout(1500);
 const m = await page.evaluate(async () => {
@@ -26,7 +27,7 @@ const m = await page.evaluate(async () => {
     if (n % 140 === 64) key('keyup', 'KeyS');
     if (n % 280 === 100) tap('KeyR');
     // Lần lượt mọi thần thông để bắt chỗ giật do dựng hiệu ứng lần đầu
-    if (n % 95 === 80) tap(['KeyX', 'KeyZ', 'KeyB', 'KeyN', 'KeyY', 'KeyU'][Math.floor(n / 95) % 6]);
+    if (n % 95 === 80) { const p = __game.player, l = ['talisman', 'thunder', 'array', 'dharma', 'palm', 'domain'].filter((id) => p.skills.has(id)); if (l.length) { p.carried = [l[Math.floor(n / 95) % l.length], null, null, null]; tap('Digit1'); } }
     if (n === 700) { key('keydown', 'KeyS'); tap('KeyR'); key('keyup', 'KeyS'); }
     if (n % 40 === 15 && p.grounded && p.hurtT <= 0 && p.brokenT <= 0 && p.state !== 'cast' && p.attack?.phase !== 'active') {
       const t = performance.now(); tap('Space');

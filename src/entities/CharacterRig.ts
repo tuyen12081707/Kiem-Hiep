@@ -1,16 +1,19 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, clamp01, damp, dampAngle, smoothstep, TAU, wrapAngle } from '../core/math';
 import type { ClipName } from '../core/types';
-import { depthFor, pbr } from '../engine/materials';
+import { depthFor, pbr, type Dye } from '../engine/materials';
 import type { FaceKey } from './Avatar';
-import { characterModel, JOINT_PARENT, type CharacterModel, type ModelId, type Piece, type Region } from './CharacterModels';
+import { characterModel, hasModel, isHero, JOINT_PARENT, SLEEVES, type CharacterModel, type ModelId, type Piece, type Region } from './CharacterModels';
 import { Cloth } from './Cloth';
 import { faceTexture, paintFace, type FaceLook } from './facePaint';
 import { brocade, REGALIA, regaliaPieces } from './regalia';
+import { attire, jian, tassel } from './attire';
+import { trinket, type Mover, type Trinket } from './trinkets';
+import { at, merge, type Part } from './parts';
 import { CLIPS, GUARD, JOINTS, POSE_SIZE, STAND, type ClipKey, type JointName, type PoseKey } from './clips';
 
-export type WeaponKind = 'sword' | 'saber' | 'bow' | 'daggers' | 'gauntlets' | 'demonSword';
+/** held: vũ khí đã liền trong mẫu. */
+export type WeaponKind = 'held' | 'staff' | 'fan' | 'knives' | 'jian' | 'sword' | 'saber' | 'bow' | 'yumi' | 'daggers' | 'gauntlets' | 'demonSword' | 'spear' | 'scythe' | 'greatsword';
 export interface RigStyle {
   model: ModelId;
   /** Các phần tùy chọn trong GLB cần bật, ví dụ 'hair:topknot', 'gear:hat'. */
@@ -31,6 +34,15 @@ export interface RigStyle {
   eyeGlow: number | null;
   /** Bộ pháp y dựng bằng code, 0 là không mặc. */
   regalia?: number;
+  /** Màu nhuộm mẫu làm sẵn: vải nền và viền. Thiếu thì giữ màu gốc. */
+  dye?: Dye;
+  /** Phủ một màu lên cả thân mẫu, cho loại dùng chung mẫu với loại khác. */ tint?: number;
+  /** Phụ kiện theo đường tu cho mẫu làm sẵn, 0 là không đeo. */
+  attire?: number;
+  /** Món riêng của nhân vật, xem trinkets.ts. */ trinkets?: readonly Trinket[];
+  /** Màu lông cánh và lòng cờ, thiếu thì theo màu tóc. */ plume?: number;
+  /** Lưới riêng, hủy cùng nhân vật: kiểu dáng dựng mới mỗi lần nên không dùng chung được. */ own?: boolean;
+  /** Tầm đánh cố định, để kiếm to nhỏ khác nhau mà không ai lợi hơn. */ reach?: number;
 }
 export interface Locomotion {
   speed: number;
@@ -40,6 +52,7 @@ export interface Locomotion {
 }
 
 const IDX = Object.fromEntries(JOINTS.map((j, i) => [j, i * 3])) as Record<JointName, number>;
+const FOOT = new THREE.Vector3();
 const HY = JOINTS.length * 3, BY = HY + 1;
 /** Các trục có thể quay trọn vòng (xoay người, lộn ngược). */
 const WRAPPED = [IDX.body + 1, IDX.hips];
@@ -71,35 +84,11 @@ function compiled(name: ClipName): { u: number; ease: (t: number) => number; pos
   return c;
 }
 const IDENTITY = new THREE.Matrix4();
+const SLEEVE_Q = new THREE.Quaternion(), SLEEVE_D = new THREE.Vector3();
 const GUARD_POSE = new Float32Array(POSE_SIZE);
 writePose(GUARD, GUARD_POSE);
 const STAND_POSE = new Float32Array(POSE_SIZE);
 writePose(STAND, STAND_POSE);
-
-type Part = [THREE.BufferGeometry, number];
-/** Gộp nhiều khối thành một mesh cho mỗi khớp, màu nằm ở vertex color, để giảm draw call. */
-function merge(parts: Part[]): THREE.BufferGeometry {
-  const c = new THREE.Color();
-  const list = parts.map(([g0, color]) => {
-    const g = g0.index ? g0.toNonIndexed() : g0;
-    if (g !== g0) g0.dispose();
-    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
-    c.set(color);
-    const n = g.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-    return g;
-  });
-  const out = mergeGeometries(list);
-  for (const g of list) g.dispose();
-  return out;
-}
-const at = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.BufferGeometry => {
-  if (rx) g.rotateX(rx);
-  if (ry) g.rotateY(ry);
-  if (rz) g.rotateZ(rz);
-  return g.translate(x, y, z);
-};
 
 function bladeGeometry(len: number, width: number, thick: number, curve: number): THREE.BufferGeometry {
   const seg = 14, pos: number[] = [], idx: number[] = [];
@@ -123,13 +112,13 @@ function bladeGeometry(len: number, width: number, thick: number, curve: number)
 }
 
 const DEFAULT_PALETTE: Record<Region, number> = {
-  skin: 0xffffff, eye: 0x3a2416, hair: 0x100d0e, robe: 0x2f5f58, robe2: 0x16312e, inner: 0xe9e2d0, trim: 0xc9a558, leather: 0x35251a, sole: 0x1a1410, straw: 0xc2a262, straw2: 0x7d6437, metal: 0xb9a27a, gem: 0x2fd49a, horn: 0x1d0a0c,
+  whole: 0xffffff, skin: 0xffffff, eye: 0x3a2416, hair: 0x100d0e, robe: 0x2f5f58, robe2: 0x16312e, inner: 0xe9e2d0, trim: 0xc9a558, leather: 0x35251a, sole: 0x1a1410, straw: 0xc2a262, straw2: 0x7d6437, metal: 0xb9a27a, gem: 0x2fd49a, horn: 0x1d0a0c,
 };
 /** Góc của từng cột tà áo: hai mép xẻ có thêm cột sát nhau để giữ viền thẳng. */
 const skirtAngle = (k: number, cols: number): number => 0.32 + (k === 0 ? 0 : k === cols ? 1 : k === 1 ? 0.012 : k === cols - 1 ? 0.988 : 0.016 + ((k - 2) / (cols - 4)) * 0.968) * (TAU - 0.04);
 const HIPS = new THREE.Vector3(), NECK = new THREE.Vector3();
-type MatKind = 'cloth' | 'skin' | 'hair' | 'metal' | 'eye' | 'gem';
-const KIND: Record<Region, MatKind> = { skin: 'skin', eye: 'eye', hair: 'hair', robe: 'cloth', robe2: 'cloth', inner: 'cloth', trim: 'cloth', leather: 'cloth', sole: 'cloth', straw: 'cloth', straw2: 'cloth', metal: 'metal', gem: 'gem', horn: 'cloth' };
+type MatKind = 'whole' | 'cloth' | 'skin' | 'hair' | 'metal' | 'eye' | 'gem';
+const KIND: Record<Region, MatKind> = { whole: 'whole', skin: 'skin', eye: 'eye', hair: 'hair', robe: 'cloth', robe2: 'cloth', inner: 'cloth', trim: 'cloth', leather: 'cloth', sole: 'cloth', straw: 'cloth', straw2: 'cloth', metal: 'metal', gem: 'gem', horn: 'cloth' };
 
 function writePositions(pieces: Piece[], pos: Float32Array, morph: RigStyle['morph']): void {
   let o = 0;
@@ -152,8 +141,8 @@ function assemble(pieces: Piece[], s: RigStyle): THREE.BufferGeometry {
     nor.set(p.normal, v * 3); uv.set(p.uv, v * 2); si.set(p.skinIndex, v * 4); sw.set(p.skinWeight, v * 4);
     // Da và mắt lấy màu từ texture/uniform nên ở đây chỉ giữ AO
     if (p.region === 'skin' || p.region === 'eye') c.setRGB(1, 1, 1); else c.set(s.palette[p.region] ?? DEFAULT_PALETTE[p.region]);
-    const soft = p.region === 'skin' ? 0.55 : p.region === 'eye' ? 0 : 1;
-    for (let i = 0; i < p.count; i++) { const a = p.region === 'skin' && p.ao[i] < 0.02 ? 0.08 : 1 - (1 - p.ao[i] ** 1.5) * soft, o = (v + i) * 3; col[o] = c.r * a; col[o + 1] = c.g * a; col[o + 2] = c.b * a; }
+    const soft = p.region === 'skin' ? 0.55 : p.region === 'eye' ? 0 : 1, mask = p.region === 'whole';
+    for (let i = 0; i < p.count; i++) { const a = mask ? p.ao[i] : p.region === 'skin' && p.ao[i] < 0.02 ? 0.08 : 1 - (1 - p.ao[i] ** 1.5) * soft, o = (v + i) * 3; col[o] = c.r * a; col[o + 1] = c.g * a; col[o + 2] = c.b * a; }
     for (let i = 0; i < p.index.length; i++) idx[k + i] = p.index[i] + v;
     v += p.count; k += p.index.length;
   }
@@ -166,15 +155,17 @@ function assemble(pieces: Piece[], s: RigStyle): THREE.BufferGeometry {
   return g;
 }
 /** Kẻ địch cùng loại dùng chung lưới và texture mặt; người chơi có bản riêng vì avatar tùy chỉnh. */
-interface Shared { geo: Map<MatKind, THREE.BufferGeometry>; face: THREE.Texture }
+interface Shared { geo: Map<MatKind, THREE.BufferGeometry>; face: THREE.Texture | null }
 const SHARED = new Map<RigStyle, Shared>();
 function build(s: RigStyle, model: CharacterModel): Shared {
   const by = new Map<MatKind, Piece[]>();
   for (const p of [...model.pieces, ...(s.regalia ? regaliaPieces(s.regalia, s.model, model, s.parts.includes('gear:hat')) : [])]) if (p.part === 'base' || s.parts.includes(p.part)) { const k = KIND[p.region]; const l = by.get(k); if (l) l.push(p); else by.set(k, [p]); }
   const look: FaceLook = { skin: 0xeec8a8, hair: s.palette.hair ?? DEFAULT_PALETTE.hair, lip: 0xb5665a, brow: 1, mark: 0, beard: 0, lash: s.model === 'hero_f' || s.model === 'assassin' ? 1 : 0.35, ...s.look };
-  return { geo: new Map([...by].map(([k, l]) => [k, assemble(l, s)])), face: faceTexture(paintFace(model.face, look, s.model.startsWith('hero') ? 2048 : 1024)) };
+  return { geo: new Map([...by].map(([k, l]) => [k, assemble(l, s)])), face: model.face && faceTexture(paintFace(model.face, look, isHero(s.model) ? 2048 : 1024)) };
 }
 
+/** Mẫu đã đeo sẵn vỏ kiếm bên hông. */
+const SCABBARD: readonly ModelId[] = ['ready_samurai', 'ready_ronin', 'ready_musha'];
 /** Nhân vật dựng từ Blender: lưới có xương theo bộ khớp của clips.ts, tà áo theo chân, áo choàng vải, vũ khí phát sáng. */
 export class CharacterRig {
   readonly root = new THREE.Group();
@@ -189,6 +180,11 @@ export class CharacterRig {
   readonly bladeMaterial: THREE.MeshStandardMaterial;
   readonly cloths: Cloth[] = [];
   readonly weaponLength: number;
+  /** Ống tay của mẫu làm sẵn, xoay quanh cẳng tay để luôn rủ xuống. */
+  private halo: THREE.Object3D | null = null;
+  private haloSpin = false;
+  private readonly movers: Mover[] = [];
+  private readonly sleeves: { bone: THREE.Bone; hand: 'R' | 'L'; rest: number; at: number }[] = [];
   onFootstep: (side: number, speed: number) => void = () => {};
 
   private readonly pose = new Float32Array(POSE_SIZE);
@@ -197,6 +193,7 @@ export class CharacterRig {
   private readonly target = new Float32Array(POSE_SIZE);
   private readonly shown = new Float32Array(POSE_SIZE);
   private clip: ClipName | null = null;
+  get current(): ClipName | null { return this.clip; }
   private t = 0;
   private w = 1; private a = 1; private r = 1;
   private hold = false;
@@ -231,11 +228,13 @@ export class CharacterRig {
       const j = new THREE.Bone(), p = JOINT_PARENT[name];
       j.name = name;
       j.position.copy(model.local[name]);
-      j.rotation.order = name.startsWith('sh') ? 'YXZ' : 'XYZ';
+      j.rotation.order = name.startsWith('sh') || name.startsWith('kn') ? 'YXZ' : 'XYZ';
       (p ? this.joints[p] : this.root).add(j);
       this.joints[name] = j;
     }
-    this.skeleton = new THREE.Skeleton(JOINTS.map((n) => this.joints[n]), model.inverses);
+    const bones = JOINTS.map((n) => this.joints[n]);
+    if (model.ready) for (const n of SLEEVES) { const b = new THREE.Bone(), h = n === 'slR' ? 'R' : 'L'; b.name = n; this.joints[`el${h}`].add(b); bones.push(b); this.sleeves.push({ bone: b, hand: h, rest: Math.atan2(model.ready.hang[h].x, model.ready.hang[h].z), at: 0 }); }
+    this.skeleton = new THREE.Skeleton(bones, model.inverses);
     for (const h of ['R', 'L'] as const) {
       const g = this.grips[h] = new THREE.Group();
       g.position.copy(model.grip[h]).y += 0.055;
@@ -253,9 +252,10 @@ export class CharacterRig {
     let shared = SHARED.get(s);
     if (!shared) {
       shared = build(s, model);
-      if (s.model.startsWith('hero')) { for (const g of shared.geo.values()) this.owned.add(g); this.owned.add(shared.face); } else SHARED.set(s, shared);
+      if (s.own || isHero(s.model) || !hasModel(s.model)) { for (const g of shared.geo.values()) this.owned.add(g); if (shared.face) this.owned.add(shared.face); } else SHARED.set(s, shared);
     }
     const mats: Record<MatKind, THREE.Material> = {
+      whole: pbr(model.ready ? { color: s.tint ?? 0xffffff, vertexColors: true, map: model.ready.map, normalMap: model.ready.normalMap, roughnessMap: model.ready.roughnessMap, roughness: 1, metalness: 0, side: THREE.DoubleSide } : {}, { surface: 'garb', dye: s.dye, rim: s.rim, rimPower: 3.4, ...dis }),
       cloth, metal, skin: pbr({ vertexColors: true, map: shared.face, roughness: 0.6 }, { surface: 'skin', rim: s.rim, rimPower: 3.6, ...dis }),
       hair: pbr({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide, alphaToCoverage: true }, { surface: 'hair', rim: 0x0b0d10, rimPower: 3, ...dis }),
       eye: s.eyeGlow === null ? pbr({ color: s.palette.eye ?? DEFAULT_PALETTE.eye, roughness: 0.12 }, { surface: 'eye', ...dis }) : pbr({ color: 0x000000, emissive: s.eyeGlow, emissiveIntensity: 3.2 }, dis),
@@ -295,7 +295,23 @@ export class CharacterRig {
       this.updateSkirt(0, 0);
     }
 
-    this.weaponLength = this.buildWeapon(add, metal, cloth);
+    this.weaponLength = s.reach ?? 0;
+    { const real = this.buildWeapon(add, metal, cloth, depth); if (!s.reach) this.weaponLength = real; }
+    if (model.ready && s.trinkets?.length) {
+      const accent = s.palette.trim ?? 0xc9a558, opts = { rim: s.rim, ...dis }, lit = pbr({ color: accent, vertexColors: true, roughness: 0.35, emissive: accent, emissiveIntensity: 0.8, side: THREE.DoubleSide }, opts), plain = pbr({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide }, opts), used = new Set<THREE.Material>();
+      const put = (j: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material): THREE.Mesh => { used.add(m); return add(j, g, m); };
+      for (const t of s.trinkets) this.movers.push(...trinket(t, { model, joints: this.joints, add: put, metal, plain, glow: lit, accent, gold: s.palette.metal ?? 0xc8b07a, hair: s.dye?.hair ?? s.palette.hair ?? 0x1c1a20, plume: s.plume ?? s.dye?.hair ?? 0x1c1a20 }));
+      for (const m of [lit, plain]) if (!used.has(m)) m.dispose();
+    }
+    if (model.ready && s.attire) {
+      const accent = s.palette.trim ?? 0xc9a558, opts = { rim: s.rim, ...dis };
+      const lit = pbr({ color: accent, vertexColors: true, roughness: 0.35, emissive: accent, emissiveIntensity: 0.9, side: THREE.DoubleSide }, opts), plain = pbr({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide }, opts);
+      const worn = attire({ kind: s.attire, model, joints: this.joints, add, metal, plain, glow: lit, accent, gold: s.palette.metal ?? 0xc8b07a, sheath: SCABBARD.includes(s.model) ? 'none' : (s.weapon ?? 'jian') === 'jian' ? 'empty' : 'full' });
+      this.halo = worn.float; this.haloSpin = s.attire === 3;
+      this.cloths.push(tassel(accent, 0.2, this.joints.hips, worn.hang, depth, opts));
+      if (s.attire < 3) lit.dispose();
+      if (s.attire === 1 || s.attire === 5) plain.dispose();
+    }
 
     const up = model.bind.shL.y - model.bind.chest.y, w = model.waist, back = -(w[2] + 0.02), hy = model.headY - model.bind.head.y;
     if (s.cape !== null) {
@@ -316,14 +332,49 @@ export class CharacterRig {
     this.applyPose();
   }
 
-  private buildWeapon(add: (j: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material) => THREE.Mesh, metal: THREE.Material, cloth: THREE.Material): number {
+  /** Đã cất vũ khí, để thay mẫu tới muộn thì vẫn cất. */ bare = false;
+  /** Cất kiếm đi, cho người không cầm vũ khí. */
+  unarm(): void { this.bare = true; this.grips.R.visible = this.grips.L.visible = false; for (const c of this.cloths) if (c.hangsFrom(this.grips.R)) c.mesh.visible = false; }
+  private buildWeapon(add: (j: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material) => THREE.Mesh, metal: THREE.Material, cloth: THREE.Material, depth: THREE.Material): number {
     const s = this.style, y = -0.055, { R, L } = this.grips, trim = s.palette.trim ?? 0xc9a558;
     const hilt = (len: number, guard: number): Part[] => [
       [at(new THREE.CylinderGeometry(0.014, 0.014, len, 8), 0, y, 0, Math.PI / 2), 0x2b1a12],
       [at(new THREE.SphereGeometry(0.022, 10, 8), 0, y, -len / 2), trim],
       [at(new THREE.BoxGeometry(0.022, guard, 0.03), 0, y, len / 2), trim],
     ];
-    switch (s.weapon) {
+    switch (s.weapon === 'held' && !hasModel(s.model) ? 'jian' : s.weapon) {
+      case 'held': return 1.1;
+      case 'staff': {
+        const wood = s.palette.metal ?? 0x5a3a22;
+        add(R, merge([[at(new THREE.CylinderGeometry(0.013, 0.016, 1.5, 8), 0, y, 0, Math.PI / 2), 0x3a2620], ...[-0.72, -0.1, 0.1, 0.66].map((z): Part => [at(new THREE.CylinderGeometry(0.02, 0.02, 0.035, 10), 0, y, z, Math.PI / 2), wood]), [at(new THREE.TorusGeometry(0.085, 0.011, 8, 28, 4.9), 0, y, 0.85, 0, Math.PI / 2), wood]]), metal);
+        add(R, at(new THREE.OctahedronGeometry(0.042, 1), 0, y, 0.85), this.bladeMaterial);
+        return 1.1;
+      }
+      case 'fan': {
+        // Quạt xếp mở: nan thép, mép quạt là lưỡi mỏng
+        const ribs: Part[] = [], n = 11, span = 2.1;
+        for (let i = 0; i < n; i++) { const g = new THREE.BoxGeometry(0.006, 0.012, 0.3).translate(0, 0, 0.15); g.rotateX((i / (n - 1) - 0.5) * span); ribs.push([g.translate(0, y, 0.02), i === 0 || i === n - 1 ? 0x2a1a14 : trim]); }
+        const leaf = new THREE.RingGeometry(0.11, 0.3, 22, 1, -span / 2, span).rotateY(-Math.PI / 2).translate(0, y, 0.02);
+        add(R, merge(ribs), metal); add(R, merge([[leaf, s.palette.robe ?? 0xf2e8dc]]), cloth);
+        add(R, new THREE.RingGeometry(0.3, 0.325, 22, 1, -span / 2, span).rotateY(-Math.PI / 2).translate(0, y, 0.02), this.bladeMaterial);
+        return 0.6;
+      }
+      case 'knives': {
+        // Ba phi đao kẹp giữa các ngón, tay kia giữ một thanh
+        for (const [h, list] of [[R, [-0.34, 0, 0.34]], [L, [0]]] as const) for (const a of list) {
+          const g = bladeGeometry(0.2, 0.017, 0.004, 0).translate(0, 0, 0.075), t = merge([[at(new THREE.CylinderGeometry(0.007, 0.007, 0.09, 6), 0, 0, 0.03, Math.PI / 2), 0x2b1a12], [at(new THREE.TorusGeometry(0.013, 0.004, 6, 12), 0, 0, -0.025, 0, Math.PI / 2), trim]]);
+          add(h, g.rotateX(a).translate(0, y, 0), this.bladeMaterial); add(h, t.rotateX(a).translate(0, y, 0), metal);
+        }
+        return 0.5;
+      }
+      case 'jian': {
+        const sword = jian(s.palette.metal ?? 0xc8b07a, y);
+        this.owned.add(sword.glow);
+        Object.assign(this.bladeMaterial, { emissiveMap: sword.glow, roughness: 0.24 }).color.set(0xe9f0f2);
+        add(R, merge(sword.hilt), metal); add(R, sword.blade, this.bladeMaterial);
+        this.cloths.push(tassel(trim, 0.3, R, new THREE.Vector3(0, y, -0.13), depth, { rim: s.rim, dissolve: this.dissolve, flash: this.flash, nearFade: true }));
+        return 1.1;
+      }
       case 'sword':
         add(R, merge(hilt(0.22, 0.12)), metal);
         add(R, at(bladeGeometry(0.98, 0.021, 0.0055, 0), 0, y, 0.12), this.bladeMaterial);
@@ -333,6 +384,20 @@ export class CharacterRig {
         add(R, merge([...hilt(0.28, 0.2), [at(new THREE.ConeGeometry(0.02, 0.12, 5), 0, y + 0.12, 0.17, 0.7), 0x2a0c0c], [at(new THREE.ConeGeometry(0.02, 0.12, 5), 0, y - 0.12, 0.17, Math.PI - 0.7), 0x2a0c0c]]), metal);
         add(R, at(bladeGeometry(1.28, 0.04, 0.009, 0), 0, y, 0.15), this.bladeMaterial);
         return 1.42;
+      case 'greatsword':
+        add(R, merge([...hilt(0.34, 0.24), [at(new THREE.CylinderGeometry(0.03, 0.022, 0.1, 6), 0, y, -0.2, Math.PI / 2), 0x2a1c14]]), metal);
+        add(R, at(bladeGeometry(1.34, 0.075, 0.014, 0.05), 0, y, 0.18), this.bladeMaterial);
+        return 1.5;
+      case 'spear':
+        add(R, merge([[at(new THREE.CylinderGeometry(0.016, 0.018, 2.1, 8), 0, y, -0.24, Math.PI / 2), 0x3a2018], [at(new THREE.CylinderGeometry(0.026, 0.02, 0.09, 8), 0, y, 0.81, Math.PI / 2), trim], [at(new THREE.ConeGeometry(0.022, 0.1, 6), 0, y, -1.34, -Math.PI / 2), trim]]), metal);
+        add(R, at(bladeGeometry(0.44, 0.038, 0.009, 0), 0, y, 0.84), this.bladeMaterial);
+        add(R, merge([[at(new THREE.ConeGeometry(0.06, 0.2, 9), 0, y - 0.05, 0.72, 0.35), trim]]), cloth);
+        return 1.28;
+      case 'scythe':
+        add(R, merge([[at(new THREE.CylinderGeometry(0.016, 0.02, 1.9, 8), 0, y, -0.12, Math.PI / 2), 0x241a22], [at(new THREE.SphereGeometry(0.04, 10, 8), 0, y, 0.82), trim], [at(new THREE.ConeGeometry(0.026, 0.14, 6), 0, y, -1.12, -Math.PI / 2), trim]]), metal);
+        // Lưỡi cong chìa xuống từ đầu cán
+        add(R, at(bladeGeometry(0.86, 0.06, 0.009, 0.3), 0, y, 0.78, Math.PI * 0.44), this.bladeMaterial);
+        return 1.12;
       case 'saber':
         add(R, merge(hilt(0.24, 0.11)), metal);
         add(R, at(bladeGeometry(0.82, 0.045, 0.007, 0.13), 0, y, 0.13), this.bladeMaterial);
@@ -354,8 +419,14 @@ export class CharacterRig {
           ...[-0.02, 0.01, 0.03].map((d): Part => [at(new THREE.CylinderGeometry(0.004, 0.004, 0.5, 5), 0.0 + d, 0.17, -0.17 + d * 0.5, 0, 0, 0.5), 0xc9b98a])]), cloth);
         return 0.4;
       }
+      case 'yumi': {
+        // Cung liền trong mẫu, chỉ thêm ống tên
+        add(this.joints.chest, merge([[at(new THREE.CylinderGeometry(0.05, 0.04, 0.42, 10), 0.04, 0.08, -0.13, 0, 0, 0.5), 0x4b2a16],
+          ...[-0.02, 0.01, 0.03].map((d): Part => [at(new THREE.CylinderGeometry(0.004, 0.004, 0.5, 5), 0.0 + d, 0.17, -0.13 + d * 0.5, 0, 0, 0.5), 0xc9b98a])]), cloth);
+        return 0.4;
+      }
       case 'gauntlets':
-        for (const h of [R, L]) add(h, at(new THREE.TorusGeometry(0.066, 0.011, 8, 22), 0, 0.02, 0, Math.PI / 2), this.bladeMaterial);
+        for (const h of [R, L]) add(h, at(new THREE.TorusGeometry(0.052, 0.012, 8, 22), 0, 0.035, 0, Math.PI / 2), this.bladeMaterial);
         return 0.3;
     }
   }
@@ -363,7 +434,7 @@ export class CharacterRig {
   /** Đoạn hitbox của vũ khí trong tọa độ thế giới. Gọi sau updateMatrices(). */
   getBlade(hand: 'R' | 'L', base: THREE.Vector3, tip: THREE.Vector3): void {
     const j = this.grips[hand];
-    if (this.style.weapon === 'gauntlets') { base.set(0, 0.2, 0); tip.set(0, -0.16, 0); }
+    if (this.style.weapon === 'gauntlets' || (this.style.weapon === 'held' && this.weaponLength < 0.5)) { base.set(0, 0.2, 0); tip.set(0, -0.16, 0); }
     else if (this.style.weapon === 'bow') { base.set(0, 0.1, 0); tip.set(0, -0.2, 0); }
     else { base.set(0, -0.055, 0.1); tip.set(0, -0.055, this.weaponLength); }
     base.applyMatrix4(j.matrixWorld);
@@ -424,6 +495,9 @@ export class CharacterRig {
     const k = clamp01(this.blendT / this.blendDur), e = k * k * (3 - 2 * k);
     for (let i = 0; i < POSE_SIZE; i++) this.pose[i] = this.from[i] + (this.target[i] - this.from[i]) * e;
     this.applyPose();
+    this.hangSleeves(dt);
+    for (const m of this.movers) { const t = this.time * 1.5 + m.phase; if (m.spin) m.o.rotation.z = this.time * m.spin; else { m.o.rotation.z = Math.sin(t) * m.sway; m.o.rotation.x = Math.sin(t * 0.73 + 0.6) * m.sway * 0.7; } }
+    if (this.halo) { this.halo.position.z = -0.34 + Math.sin(this.time * 1.4) * 0.012; if (this.haloSpin) this.halo.rotation.z = this.time * 0.25; }
     this.zenW = damp(this.zenW, this.clip === 'levitate' ? 1 : 0, this.clip === 'levitate' ? 5 : 14, dt);
     if (this.skirt) {
       const back = this.clip === 'dash' ? -14 : 0;
@@ -433,6 +507,17 @@ export class CharacterRig {
     }
     this.flash.value.multiplyScalar(Math.exp(-14 * dt));
     this.bladeMaterial.emissiveIntensity = damp(this.bladeMaterial.emissiveIntensity, this.baseGlow + this.glowBoost, 12, dt);
+  }
+
+  /** Xoay ống tay quanh cẳng tay về phía trọng lực; tay buông thẳng thì ống tay nằm lệch ra sau. */
+  private hangSleeves(dt: number): void {
+    for (const s of this.sleeves) {
+      const j = this.joints, q = SLEEVE_Q.identity();
+      for (const n of ['body', 'hips', 'spine', 'chest', `sh${s.hand}`, `el${s.hand}`] as const) q.multiply(j[n].quaternion);
+      const d = SLEEVE_D.set(0, -1, -0.4).applyQuaternion(q.invert());
+      s.at = dampAngle(s.at, wrapAngle(Math.atan2(d.x, d.z) - s.rest), 16, dt);
+      s.bone.rotation.y = s.at;
+    }
   }
 
   private sampleClip(name: ClipName): void {
@@ -516,6 +601,19 @@ export class CharacterRig {
     for (const j of JOINTS) { const i = IDX[j]; this.joints[j].rotation.set(p[i], p[i + 1], p[i + 2]); }
     this.joints.hips.position.y = this.model.hipY + p[HY];
     this.joints.body.position.y = p[BY];
+    this.joints.hips.position.y += this.sunk();
+  }
+  /** Bàn chân thấp nhất đang lún dưới mặt đất bao nhiêu. Thế tấn đặt góc chân bằng tay nên hông phải nhấc lên cho vừa. */
+  private sunk(): number {
+    const { joints, model } = this;
+    let low = 0;
+    for (const s of ['R', 'L'] as const) {
+      const v = FOOT.copy(model.local[`ft${s}`]);
+      for (const j of [`kn${s}`, `th${s}`, 'hips'] as const) v.applyQuaternion(joints[j].quaternion).add(joints[j].position);
+      v.applyQuaternion(joints.body.quaternion).add(joints.body.position);
+      low = Math.max(low, model.bind[`ft${s}`].y - v.y);
+    }
+    return low;
   }
 
   private updateSkirt(speed: number, vy: number): void {
@@ -529,7 +627,7 @@ export class CharacterRig {
     };
     const R = leg(IDX.thR, IDX.knR), L = leg(IDX.thL, IDX.knL);
     const flare = 0.095 + clamp01(-vy / 8) * 0.22 + clamp01(speed / 9) * 0.09;
-    const drop = Math.max(0, -p[HY]), hipRoom = 0.008 + Math.max(0, waist[0] - 0.15) * 0.3, hero = s.model.startsWith('hero');
+    const drop = Math.max(0, -p[HY]), hipRoom = 0.008 + Math.max(0, waist[0] - 0.15) * 0.3, hero = isHero(s.model);
     for (let r = 0; r < rows; r++) {
       const v = r === rows - 1 ? 1 : r === rows - 2 ? 0.955 : (r / (rows - 3)) * 0.945, v2 = v * v;
       for (let k = 0; k <= cols; k++) {

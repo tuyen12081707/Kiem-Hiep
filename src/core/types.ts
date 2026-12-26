@@ -4,15 +4,25 @@ export type Element = 'kim' | 'moc' | 'thuy' | 'hoa' | 'tho';
 export type Team = 'player' | 'enemy';
 /** normal: đỡ/gạt được · heavy: phá giáp, đỡ thường rất đắt · danger: không thể đỡ hay gạt, chỉ né. */
 export type AttackKind = 'normal' | 'heavy' | 'danger';
-export type AreaId = 'bamboo' | 'temple' | 'huashan';
+export type AreaId = 'bamboo' | 'temple' | 'huashan' | /** Mười màn sau Hoa Sơn, mặt bằng theo `Look.site`. */ 'wild';
 export type SkillId = 'combo' | 'wave' | 'dash' | 'swords' | ArtId;
-/** Thần thông tu tiên: phù lục, dẫn lôi, kiếm trận, phi hành, pháp tướng, đại thủ ấn, kiếm vực. */
-export type ArtId = 'talisman' | 'thunder' | 'array' | 'fly' | 'dharma' | 'palm' | 'domain';
+/** Thần thông tu tiên: phù lục, dẫn lôi, kiếm trận, phi hành, pháp tướng, đại thủ ấn, kiếm vực. Tiên đạo (rain, crane), Ma đạo (claw, souls), còn lại là bí kỹ của từng đường tu. */
+export type ArtId = 'talisman' | 'thunder' | 'array' | 'fly' | 'dharma' | 'palm' | 'domain' | 'rain' | 'crane' | 'claw' | 'souls' | PathArtId;
+/** Bí kỹ: mỗi đường tu sáu chiêu, thêm một tuyệt học Tiên và một tuyệt học Ma. */
+export type PathArtId = 'shadowcut' | 'severance' | 'swordtomb' | 'starfall' | 'bloodblade'
+  | 'tigerfist' | 'quake' | 'goldbell' | 'elephant' | 'bloodburst'
+  | 'firelotus' | 'icelance' | 'stormcage' | 'fiveseal' | 'hellfire'
+  | 'foxswarm' | 'revival' | 'azuredragon' | 'phoenix' | 'corpsebomb'
+  | 'skywheel' | 'flashcut' | 'swordtide' | 'lionroar' | 'skyfall' | 'fistrain'
+  | 'chainbolt' | 'tornado' | 'meteors' | 'thornbind' | 'moonwell' | 'beasttide';
 /** Biến chiêu: hướng di chuyển + phím, hoặc nối sau đòn khác. */
-export type MoveId = 'waveFwd' | 'waveBack' | 'waveSide' | 'dashBack' | 'comboWave' | 'airStrike' | 'dodgeStrike'
+export type MoveId = 'waveFwd' | 'waveBack' | 'waveSide' | 'dashBack' | 'comboWave' | 'airStrike' | 'dodgeStrike' | 'counter'
   | 'swordShield' | 'swordLance' | 'airWave' | 'dodgeWave' | 'comboThunder';
 export type UpgradeId = 'congLuc' | 'noiLuc' | 'hoiKhi' | 'thePhach';
-export type EnemyKind = 'bandit' | 'archer' | 'assassin' | 'ironPalm' | 'bloodSwordLord' | 'bloodClone';
+export type EnemyKind = 'bandit' | 'archer' | 'assassin' | 'ironPalm' | 'bloodSwordLord' | 'bloodClone'
+  // Chỉ gặp ở bí cảnh. Gói tin gửi số thứ tự nên loại mới luôn thêm vào cuối
+  | 'swordsman' | 'monk' | 'iceQueen' | 'shadowKing' | 'arrowSage' | 'earthSage'
+  | 'spearman' | 'brute' | 'witch' | 'wraith' | 'puppet' | 'windKing' | 'ferryman' | 'snowGeneral' | 'boneLord' | 'sandQueen' | 'flameLord' | 'thunderSage' | 'demonPriest' | 'netherKing' | 'fallenGod';
 export type HitOutcome = 'hit' | 'block' | 'parry' | 'evade' | 'guardBreak' | 'immune';
 export type MusicMode = 'silent' | 'title' | 'explore' | 'combat' | 'boss' | 'boss2' | 'victory';
 
@@ -24,13 +34,17 @@ export type ClipName =
   | 'palmLeft' | 'palmRight' | 'slam' | 'leapSlam' | 'spin';
 
 export interface ProjectileSpec {
-  type: 'dart' | 'crescent';
+  type: 'dart' | 'crescent' | 'arrow' | 'orb' | 'knife';
   speed: number;
   life: number;
   count: number;
   /** Tổng góc xòe (radian) khi count > 1. */
   spread: number;
   radius: number;
+  /** Bẻ hướng theo địch, radian mỗi giây. */
+  turn?: number;
+  /** Xuyên qua nhiều mục tiêu. */
+  pierce?: boolean;
 }
 
 export interface AttackDef {
@@ -58,6 +72,8 @@ export interface AttackDef {
   projectile?: ProjectileSpec;
   /** Nối ngay sang đòn khác (chuỗi chiêu). */
   next?: string;
+  /** Gọi nhiều vùng nổ quanh người chơi, báo trước bằng vòng đỏ. */
+  storm?: { count: number; radius: number; spread: number; delay: number; damage: number };
 }
 
 export interface StrikeSpec {
@@ -68,6 +84,12 @@ export interface StrikeSpec {
   knockback: number;
   hitStop: number;
   ranged: boolean;
+  /** Luôn mang hệ này, bất kể kiếm ý đang dùng. */
+  element?: Element;
+  /** Phần sát thương hút lại thành máu. */
+  leech?: number;
+  /** Tia của đòn đánh thường tầm xa: được hồi nội lực, hút máu, chí mạng như đòn cận chiến, theo phần này. */
+  basic?: number;
 }
 
 export interface EnemyDef {
@@ -91,4 +113,6 @@ export interface EnemyDef {
   /** Hệ số giảm khựng khi trúng đòn: 1 = luôn khựng, 0 = bá thể. */
   flinch: number;
   attacks: AttackDef[];
+  /** Còn nửa máu thì nổi giận: nhanh hơn và thêm đòn. */
+  rage?: { cry: string; speed: number; attacks: AttackDef[]; /** Gọi thêm quân lúc nổi giận. */ call?: EnemyKind[] };
 }

@@ -94,6 +94,7 @@ export class VfxSystem {
   private readonly rings: Timed[] = [];
   private readonly circles: Timed[] = [];
   private readonly lines: Timed[] = [];
+  private readonly fans: Timed[] = [];
   private readonly slashes: Timed[] = [];
   private readonly ghosts: Ghost[] = [];
   private readonly light: THREE.PointLight;
@@ -121,10 +122,10 @@ export class VfxSystem {
     this.group.add(this.pts);
 
     const flat = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), hilly = new THREE.PlaneGeometry(2, 2, 10, 10).rotateX(-Math.PI / 2);
-    const pool = (list: Timed[], n: number, geo: THREE.BufferGeometry, frag: string, blending: THREE.Blending = THREE.AdditiveBlending): void => {
+    const pool = (list: Timed[], n: number, geo: THREE.BufferGeometry, frag: string, opts: THREE.ShaderMaterialParameters = {}): void => {
       for (let i = 0; i < n; i++) {
-        const u = { uCol: { value: new THREE.Color() }, uT: { value: 0 } };
-        const m = new THREE.Mesh(geo === hilly ? geo.clone() : geo, fxMaterial(`uniform vec3 uCol; uniform float uT; ${frag}`, u, { blending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+        const u = { uCol: { value: new THREE.Color() }, uT: { value: 0 }, uArc: { value: 1 }, uStrength: { value: 1 } };
+        const m = new THREE.Mesh(geo === hilly ? geo.clone() : geo, fxMaterial(`uniform vec3 uCol; uniform float uT; ${frag}`, u, { ...opts, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
         m.visible = false;
         m.renderOrder = 4;
         this.group.add(m);
@@ -133,11 +134,17 @@ export class VfxSystem {
     };
     pool(this.rings, 18, hilly, `void main(){ float r=length(vUv-.5)*2., e=1.-pow(1.-uT,3.); float n=fbm2(vec2(atan(vUv.y-.5,vUv.x-.5)*3.,uTime));
       float ring=smoothstep(.16,.0,abs(r-e*.9))*(.6+n); float fill=smoothstep(e,.0,r)*.25*(1.-uT); gl_FragColor=vec4(uCol*(ring+fill)*pow(max(1.-uT,0.),1.4)*2.2*step(r,1.),1.); }`);
-    pool(this.circles, 16, flat, `void main(){ float r=length(vUv-.5)*2.; float rim=smoothstep(.05,.0,abs(r-.965)); float fill=step(r,uT)*.42; float sweep=smoothstep(.06,.0,abs(r-uT));
-      float a=atan(vUv.y-.5,vUv.x-.5); float ticks=smoothstep(.9,1.,sin(a*24.+uTime*1.5))*smoothstep(.08,.0,abs(r-.86)); gl_FragColor=vec4(uCol*(rim*1.5+fill*.7+sweep+ticks)*step(r,1.),1.); }`);
+    // Vùng báo đòn: nền phủ màu để thấy rõ cả trên đất sáng, mép sáng, vạch chạy tới mép đúng lúc đòn ra
+    const zone = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
+    const show = `vec4 zone(float edge,float body,float front,float mark){ float hot=smoothstep(.82,1.,uT); float a=clamp(body*(.2+.16*front)+edge*.5,0.,.62);
+      return vec4(uCol*(body*(.12+.3*front)+edge*(.95+hot*1.1)+mark*(1.1+hot)),a); }`;
+    pool(this.circles, 16, flat, `${show} void main(){ float r=length(vUv-.5)*2.; if(r>1.) discard; float a=atan(vUv.y-.5,vUv.x-.5); float edge=smoothstep(.055,.0,abs(r-.955));
+      float mark=smoothstep(.045,.0,abs(r-uT*.955))+smoothstep(.93,1.,sin(a*16.+uTime*1.2))*smoothstep(.05,.0,abs(r-.86))*.8; gl_FragColor=zone(edge,1.,step(r,uT),mark); }`, zone);
     const strip = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
-    pool(this.lines, 14, strip, `void main(){ float x=abs(vUv.x-.5)*2., y=1.-vUv.y; float e=smoothstep(.72,.98,x)*step(x,1.); float dash=.55+.45*step(.5,fract(y*9.-uTime*3.)); float f=smoothstep(1.,.6,y);
-      gl_FragColor=vec4(uCol*(e*1.4*dash+step(y,uT)*.4*(1.-x*.5)+.1)*f*(.7+uT),1.); }`);
+    pool(this.lines, 14, strip, `${show} void main(){ float x=abs(vUv.x-.5)*2., y=1.-vUv.y; float edge=smoothstep(.8,.97,x), end=smoothstep(1.,.72,y); float chev=step(.72,fract(y*7.-uTime*2.2-x*.5))*(1.-x)*.35;
+      gl_FragColor=zone(edge,1.,step(y,uT),smoothstep(.05,.0,abs(y-uT))+chev)*end; }`, zone);
+    pool(this.fans, 12, flat, `${show} uniform float uArc,uStrength; void main(){ vec2 p=vec2(vUv.x-.5,.5-vUv.y)*2.; float r=length(p), a=abs(atan(p.x,p.y)); if(r>1.||a>uArc) discard;
+      float side=smoothstep(.05,.0,(uArc-a)*r), edge=max(smoothstep(.06,.0,abs(r-.95)),side*.8); gl_FragColor=zone(edge,smoothstep(.12,.4,r),step(r,uT),smoothstep(.05,.0,abs(r-uT*.95)))*uStrength; }`, zone);
     pool(this.slashes, 10, new THREE.PlaneGeometry(2, 2), `void main(){ vec2 p=(vUv-.5)*2.; float w=.05*(1.-uT)*(1.-p.x*p.x); float l=smoothstep(w+.05,w*.2,abs(p.y))*smoothstep(1.,.2,abs(p.x));
       float star=smoothstep(.35*(1.-uT),0.,length(p)); gl_FragColor=vec4((uCol*2.2+1.)*(l+star*star)*pow(max(1.-uT,0.),1.6)*1.7,1.); }`);
   }
@@ -186,14 +193,33 @@ export class VfxSystem {
     for (let i = 0; i < p.count; i++) p.setY(i, hug ? g(x + p.getX(i) * radius, z + p.getZ(i) * radius) - y : 0);
     p.needsUpdate = true;
   }
+  /** Những vòng sắp nổ, để chế độ tự động biết mà né. AutoPilot đếm lùi `left`. */
+  readonly blasts: { x: number; z: number; r: number; left: number }[] = [];
   /** Vòng cảnh báo trên mặt đất, đầy dần cho tới lúc nổ. Trả về hàm hủy. */
   warnCircle(x: number, y: number, z: number, radius: number, c: THREE.Color, dur: number): () => void {
     const t = this.begin(this.circles, c, dur);
+    this.blasts.push({ x, z, r: radius, left: dur }); if (this.blasts.length > 48) this.blasts.shift();
     t.mesh.position.set(x, y + 0.08, z);
     t.mesh.scale.setScalar(radius);
     const id = t.mesh.uuid + performance.now();
     t.mesh.userData.id = id;
     return () => { if (t.mesh.userData.id === id) t.mesh.visible = false; };
+  }
+  /** Quạt báo nhát chém: half là nửa góc, strength dưới 1 cho đòn thường để không rối mắt. */
+  warnFan(x: number, y: number, z: number, yaw: number, radius: number, half: number, c: THREE.Color, dur: number, strength = 1): (nx: number, ny: number, nz: number, nyaw: number) => boolean {
+    const t = this.begin(this.fans, c, dur), id = t.mesh.uuid + performance.now();
+    t.mesh.userData.id = id;
+    t.u.uArc.value = half; t.u.uStrength.value = strength;
+    t.mesh.scale.setScalar(radius);
+    const set = (nx: number, ny: number, nz: number, nyaw: number): boolean => {
+      if (t.mesh.userData.id !== id || !t.mesh.visible) return false;
+      if (Number.isNaN(nyaw)) { t.mesh.visible = false; return false; }
+      t.mesh.position.set(nx, ny + 0.09, nz);
+      t.mesh.rotation.y = nyaw;
+      return true;
+    };
+    set(x, y, z, yaw);
+    return set;
   }
   warnLine(x: number, y: number, z: number, yaw: number, length: number, width: number, c: THREE.Color, dur: number): (nx: number, ny: number, nz: number, nyaw: number) => boolean {
     const t = this.begin(this.lines, c, dur);
@@ -296,7 +322,7 @@ export class VfxSystem {
     }
     const g = this.pts.geometry;
     g.attributes.position.needsUpdate = g.attributes.aColor.needsUpdate = g.attributes.aSize.needsUpdate = true;
-    for (const list of [this.rings, this.circles, this.lines, this.slashes]) for (const t of list) {
+    for (const list of [this.rings, this.circles, this.lines, this.fans, this.slashes]) for (const t of list) {
       if (!t.mesh.visible) continue;
       t.t += dt;
       t.u.uT.value = clamp01(t.t / t.dur);
@@ -312,7 +338,7 @@ export class VfxSystem {
   }
   clear(): void {
     this.pMeta.fill(0);
-    for (const list of [this.rings, this.circles, this.lines, this.slashes]) for (const t of list) t.mesh.visible = false;
+    for (const list of [this.rings, this.circles, this.lines, this.fans, this.slashes]) for (const t of list) t.mesh.visible = false;
     this.releaseGhosts();
     this.light.intensity = 0;
   }

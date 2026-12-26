@@ -71,12 +71,12 @@ export function sweptBladeHits(a0: V3, b0: V3, a1: V3, b1: V3, bladeRadius: numb
   return false;
 }
 
-export interface MoveInput { key: 'wave' | 'dash' | 'attack' | 'swords' | 'thunder'; forward: number; side: number; airborne: boolean; dodging: boolean; comboHits: number }
+export interface MoveInput { key: 'wave' | 'dash' | 'attack' | 'swords' | 'thunder'; forward: number; side: number; airborne: boolean; dodging: boolean; comboHits: number; /** Vừa đỡ được đòn. */ riposte?: boolean }
 /** Chọn biến chiêu theo hướng đang giữ và trạng thái. null = dùng chiêu gốc. */
 export function pickMove(input: MoveInput): MoveId | null {
   // Cần gạt ảo cho hướng lẻ: chỉ lấy trục mạnh hơn, hai trục bằng nhau thì ưu tiên tiến lùi
   const main = Math.abs(input.forward) >= Math.abs(input.side), i = { ...input, forward: main ? input.forward : 0, side: main ? 0 : input.side };
-  if (i.key === 'attack') return i.airborne ? 'airStrike' : i.dodging ? 'dodgeStrike' : null;
+  if (i.key === 'attack') return i.airborne ? 'airStrike' : i.riposte ? 'counter' : i.dodging ? 'dodgeStrike' : null;
   if (i.key === 'dash') return i.forward < 0 ? 'dashBack' : null;
   if (i.key === 'thunder') return i.comboHits >= MOVE.comboNeed ? 'comboThunder' : null;
   if (i.key === 'swords') return i.forward < 0 ? 'swordShield' : i.forward === 0 && i.side !== 0 ? 'swordLance' : null;

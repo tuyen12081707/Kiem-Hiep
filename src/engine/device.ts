@@ -3,8 +3,8 @@ export const TOUCH = typeof window !== 'undefined' && typeof window.matchMedia =
 
 /** Tên nút trên màn cảm ứng thay cho tên phím. */
 const NAMES: Record<string, string> = {
-  'Chuột trái': 'Chém', 'chuột trái': 'Chém', 'Chuột phải': 'Đỡ', Space: 'Nhảy', Shift: 'Né', Tab: 'Khóa', F: 'Chạm', C: 'Tu luyện', G: 'Rượu', T: 'Thiền',
-  Q: 'Kiếm khí', E: 'Lăng ba', R: 'Vạn kiếm', X: 'Linh phù', Z: 'Dẫn lôi', B: 'Kiếm trận', H: 'Ngự kiếm', N: 'Pháp tướng', Y: 'Chưởng', U: 'Kiếm vực',
+  'Chuột trái': 'Chém', 'chuột trái': 'Chém', 'Chuột phải': 'Đỡ', Space: 'Nhảy', Shift: 'Né', Tab: 'Khóa', F: 'Chạm', C: 'Tu luyện', G: 'Hệ', T: 'Thiền', 5: 'Rượu', 6: 'Pháp bảo', 7: 'Pháp bảo',
+  Q: 'Kiếm khí', E: 'Lăng ba', R: 'Vạn kiếm', H: 'Ngự kiếm', Z: 'Tự động',
   W: 'Đẩy cần lên', S: 'Kéo cần lùi', A: 'Gạt cần ngang',
 };
 export const keyName = (k: string): string => (TOUCH ? NAMES[k] ?? k : k);

@@ -6,3 +6,4 @@ dist
 artifacts
 .firebase
 tools/blender/*.blend
+__pycache__/

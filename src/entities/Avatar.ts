@@ -1,4 +1,6 @@
 /** Dữ liệu avatar của người chơi: thuần dữ liệu, không phụ thuộc Three.js để bản lưu và test dùng được. */
+import { HEROES, heroOf } from '../core/heroes';
+
 export const FACE_KEYS = ['faceWidth', 'jaw', 'chin', 'chinSharp', 'cheek', 'eyeSize', 'eyeSpace', 'eyeHeight', 'eyeTilt', 'noseWidth', 'noseHeight', 'noseLength', 'mouthWidth', 'lips', 'brow', 'ear', 'full'] as const;
 export type FaceKey = (typeof FACE_KEYS)[number];
 export const HAIR_STYLES = ['topknot', 'swept', 'ponytail', 'halfup', 'long', 'wild'] as const;
@@ -19,7 +21,13 @@ export const OUTFITS: Outfit[] = [
   { name: 'Lam Nguyệt', robe: 0x5a86b8, robe2: 0x1f3358, trim: 0xd9e2ee, inner: 0xf2f5fa, cape: 0x28477c, ribbon: 0xbcd6f2 },
   { name: 'Tử Yên', robe: 0x7c66a6, robe2: 0x2f2348, trim: 0xe2c8f0, inner: 0xf4eefa, cape: 0x4a3578, ribbon: 0xd2b2ee },
   { name: 'Thanh Hoa', robe: 0xe6ecf4, robe2: 0x274f96, trim: 0x7ea6dd, inner: 0xf8fafc, cape: 0x1f4688, ribbon: 0xb8dcff },
+  // Ba bộ mở bằng thành tích mùa, xem LOOKS trong core/rank.ts
+  { name: 'Ngân Long', robe: 0xc9d2dc, robe2: 0x4a5a70, trim: 0xf2f6fa, inner: 0xf8fafc, cape: 0x5a6c84, ribbon: 0xe6f0fa },
+  { name: 'Xích Viêm', robe: 0xd8481c, robe2: 0x3a0c08, trim: 0xffb040, inner: 0xffe8d0, cape: 0x8a1c0c, ribbon: 0xff8a3c },
+  { name: 'Kim Ô', robe: 0xd8a838, robe2: 0x3c2408, trim: 0xfff0b8, inner: 0xfff8e4, cape: 0x8a5c14, ribbon: 0xffe08a },
 ];
+/** Mấy bộ đầu ai cũng mặc được. */
+export const FREE_OUTFITS = 7;
 export const BROWS = ['Lá liễu', 'Kiếm mày', 'Ngang', 'Rậm'] as const;
 export const MARKS = ['Không', 'Hoa điền', 'Ấn lửa', 'Sẹo mắt', 'Kẻ mắt đỏ', 'Vân ma'] as const;
 /** Tên các bộ trong regalia.ts, để ở đây cho bản lưu và test dùng được mà không cần Three.js. */
@@ -33,6 +41,8 @@ export const FACE_LABELS: { group: string; keys: [FaceKey, string][] }[] = [
 ];
 export interface Avatar {
   sex: 'm' | 'f';
+  /** Số thứ tự trong HEROES, quyết định cả nam nữ. */
+  hero: number;
   hair: HairStyle;
   hat: boolean;
   glasses: boolean;
@@ -45,7 +55,7 @@ export interface Avatar {
 }
 const flatFace = (): Record<FaceKey, number> => Object.fromEntries(FACE_KEYS.map((k) => [k, 0])) as Record<FaceKey, number>;
 export const defaultAvatar = (sex: 'm' | 'f' = 'm'): Avatar => ({
-  sex, hair: sex === 'm' ? 'topknot' : 'halfup', hat: sex === 'm', glasses: false, cape: true, regalia: 0, skin: sex === 'm' ? 1 : 0, hairColor: 0, eyeColor: sex === 'm' ? 0 : 1, lip: sex === 'm' ? 0 : 1, outfit: 0, brow: sex === 'm' ? 1 : 0, mark: 0, beard: 0, face: flatFace(),
+  sex, hero: heroOf(sex), hair: sex === 'm' ? 'topknot' : 'halfup', hat: sex === 'm', glasses: false, cape: true, regalia: 0, skin: sex === 'm' ? 1 : 0, hairColor: 0, eyeColor: sex === 'm' ? 0 : 1, lip: sex === 'm' ? 0 : 1, outfit: 0, brow: sex === 'm' ? 1 : 0, mark: 0, beard: 0, face: flatFace(),
 });
 /** Nhân vật dựng sẵn. Chỉ là bộ thông số nặn mặt, không chứa ảnh. */
 export interface Preset { name: string; avatar: Avatar }
@@ -60,14 +70,15 @@ export function randomAvatar(sex: 'm' | 'f', r: () => number = Math.random): Ava
   a.hair = HAIR_STYLES[pick(r, HAIR_STYLES.length)];
   a.hat = r() < 0.2; a.cape = r() < 0.75;
   a.skin = pick(r, 4); a.hairColor = r() < 0.6 ? pick(r, 3) : pick(r, PALETTES.hair.length); a.eyeColor = pick(r, PALETTES.eye.length); a.lip = pick(r, PALETTES.lip.length);
-  a.outfit = pick(r, OUTFITS.length); a.brow = pick(r, BROWS.length); a.mark = r() < 0.6 ? 0 : pick(r, MARKS.length); a.beard = sex === 'm' && r() < 0.35 ? 1 + pick(r, 3) : 0;
+  a.outfit = pick(r, FREE_OUTFITS); a.brow = pick(r, BROWS.length); a.mark = r() < 0.6 ? 0 : pick(r, MARKS.length); a.beard = sex === 'm' && r() < 0.35 ? 1 + pick(r, 3) : 0;
   return a;
 }
 /** Đọc avatar từ bản lưu: thiếu hoặc hỏng trường nào thì dùng mặc định trường đó, nên bản lưu cũ vẫn mở được. */
 export function parseAvatar(d: unknown): Avatar {
   const o = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>;
-  const a = defaultAvatar(o.sex === 'f' ? 'f' : 'm');
   const idx = (v: unknown, n: number, def: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < n ? v : def);
+  const hero = idx(o.hero, HEROES.length, heroOf(o.sex === 'f' ? 'f' : 'm')), a = defaultAvatar(HEROES[hero].sex);
+  a.hero = hero;
   if (HAIR_STYLES.includes(o.hair as HairStyle)) a.hair = o.hair as HairStyle;
   if (typeof o.hat === 'boolean') a.hat = o.hat;
   if (typeof o.glasses === 'boolean') a.glasses = o.glasses;

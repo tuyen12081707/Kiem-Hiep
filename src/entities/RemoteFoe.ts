@@ -1,16 +1,17 @@
 import * as THREE from 'three';
-import { ELEMENTS, MOVE_ATTACKS, PLAYER, PLAYER_COMBO, PLAYER_EXECUTE } from '../core/balance';
+import { ARMS_COMBO, ELEMENTS, MOVE_ATTACKS, PLAYER, PLAYER_EXECUTE } from '../core/balance';
 import { lerp, lerpAngle } from '../core/math';
 import type { AttackDef, ClipName, EnemyDef } from '../core/types';
 import type { GameContext } from '../game/context';
 import { FLAG, PK, type NetEvent, type NetState } from '../net/wire';
 import type { Avatar } from './Avatar';
+import type { RigStyle } from './CharacterRig';
 import { CLIPS } from './clips';
 import { Enemy } from './EnemyFactory';
 import { avatarStyle } from './rigStyles';
 
 const DEF: EnemyDef = { kind: 'bandit', name: '', element: 'kim', hp: 1, posture: 1, postureRegen: 0, attack: 0, walk: 0, run: 0, radius: PLAYER.radius, height: PLAYER.height, scale: 1, aggro: 0, preferred: 0, flinch: 0, stones: 0, boss: false, attacks: [] };
-const ATTACKS: Record<string, AttackDef> = Object.fromEntries([...PLAYER_COMBO, ...Object.values(MOVE_ATTACKS), PLAYER_EXECUTE].map((d) => [d.id, d]));
+const ATTACKS: Record<string, AttackDef> = Object.fromEntries([...Object.values(ARMS_COMBO).flat(), ...Object.values(MOVE_ATTACKS), PLAYER_EXECUTE].map((d) => [d.id, d]));
 const TRAIL = new THREE.Color(0.75, 0.85, 1);
 
 /** Người chơi khác trong võ đài. Chỉ dựng lại những gì máy kia gửi, không tự nghĩ và không tự gây sát thương. */
@@ -23,14 +24,14 @@ export class RemoteFoe extends Enemy {
   private seen = -1;
   private heard = performance.now();
   private placed = false;
-  kills = 0; deaths = 0;
-  constructor(ctx: GameContext, readonly slot: string, readonly name: string, look: Avatar, private readonly onEvent: (foe: RemoteFoe, e: NetEvent) => void) {
-    super(ctx, 'bandit', { def: { ...DEF, name }, style: avatarStyle(look), trail: TRAIL });
+  kills = 0; deaths = 0; flags = 0;
+  constructor(ctx: GameContext, readonly slot: string, readonly name: string, look: Avatar | RigStyle, private readonly onEvent: (foe: RemoteFoe, e: NetEvent) => void, private readonly pace: { delay: number; stale: number } = PK) {
+    super(ctx, 'bandit', { def: { ...DEF, name }, style: 'model' in look ? look : avatarStyle(look), trail: TRAIL });
     this.rig.setVisible(false);
     this.alive = false;
   }
   /** Đồng hồ của máy kia tại khung hình đang dựng. */
-  private get playhead(): number { return performance.now() - this.offset - PK.delay; }
+  private get playhead(): number { return performance.now() - this.offset - this.pace.delay; }
   /** Đã tới lúc diễn việc xảy ra ở thời điểm t bên máy kia chưa. */
   due(t: number): boolean { return t <= this.playhead; }
   hear(s: NetState): void {
@@ -55,8 +56,9 @@ export class RemoteFoe extends Enemy {
     this.pos.set(x, y, z);
     this.yaw = lerpAngle(a.yaw, c.yaw, Math.min(1, k));
     if (jump) { this.prev.copy(this.pos); this.prevYaw = this.yaw; this.placed = true; for (const q of this.rig.cloths) q.reset(); }
-    const fresh = performance.now() - this.heard < PK.stale, alive = (s.flags & FLAG.alive) > 0 && fresh;
+    const fresh = performance.now() - this.heard < this.pace.stale, alive = (s.flags & FLAG.alive) > 0 && fresh;
     if (alive !== this.alive) this.setAlive(alive, fresh);
+    this.flags = s.flags;
     Object.assign(this, { hp: s.hp, maxHp: s.maxHp, posture: s.posture, maxPosture: s.maxPosture, kills: s.kills, deaths: s.deaths, element: ELEMENTS[s.element], brokenT: s.flags & FLAG.broken ? 0.5 : 0, grounded: (s.flags & FLAG.grounded) > 0 });
     Object.assign(this.loco, { speed: lerp(a.speed, c.speed, Math.min(1, k)), dirX: s.dirX, dirZ: s.dirZ, vy: s.vy, grounded: this.grounded, guard: (s.flags & FLAG.guard) > 0, combat: (s.flags & FLAG.combat) > 0 });
     while (this.queue.length && this.queue[0][1] <= now) {
@@ -87,6 +89,7 @@ export class RemoteFoe extends Enemy {
   protected override limitLunge(): number { return 0; }
   override addPosture(): boolean { return false; }
   override onBroken(): void { /* máy kia quyết định */ }
+  override mimic(): void { /* máy kia quyết định */ }
   override onHurt(): void { /* máy kia quyết định */ }
   override onDeath(): void { /* máy kia quyết định */ }
   override recoverFromBroken(): void { /* máy kia quyết định */ }

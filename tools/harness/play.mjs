@@ -8,6 +8,8 @@ await state(page, 'title');
 await page.evaluate((m) => { window.__st = __bot({ speed: 9, miss: m }); }, miss);
 await page.click('text=Bắt Đầu Hành Tẩu');
 const path = process.argv[3] ?? 'Kiếm Tu';
+await page.waitForSelector('.cast, .path');
+if (await page.locator('.cast').count()) await page.click('text=Chọn đường tu');
 await page.click(`.path >> text=${path}`);
 await page.click('text=Nhập giang hồ');
 const t0 = Date.now();

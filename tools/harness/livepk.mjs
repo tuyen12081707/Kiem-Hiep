@@ -5,7 +5,7 @@ const { open, OUT, report } = await import('./browser.mjs');
 const r = report('võ đài thật'), room = `thu${Date.now().toString(36).slice(-7)}`, names = ['Khách Một', 'Khách Hai'], took = [];
 const [a, b] = await Promise.all([open({ path: `?phong=${room}` }), open({ path: `?phong=${room}`, width: 844, height: 390, dpr: 2, touch: true, safari: true })]);
 const enter = async ({ page }, name) => {
-  const box = page.locator('.panel.duel');
+  const box = page.locator('.panel.duel:visible');
   await box.waitFor({ timeout: 60000 });
   r.check(await box.getByLabel('Mã phòng').inputValue() === room, `${name}: link mời điền sẵn mã phòng`);
   await box.getByLabel('Tên hiệu').fill(name);

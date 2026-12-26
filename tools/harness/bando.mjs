@@ -1,0 +1,27 @@
+/** Bản đồ phím M: mở, đóng, dừng thế giới, tự chạy tới chỗ bấm, đi màn khác, bố cục trên điện thoại. node tools/harness/bando.mjs anh: chụp cả 14 mặt bằng. */
+import { IMMORTAL, open, OUT, report, state } from './browser.mjs';
+const r = report('bản đồ'), logs = [], STORY = 'mtrai msong mtuyet mcot msa mlo mloi mcung mhoang mtien'.split(' '), save = { ...IMMORTAL, realm: 6, path: 'kiem', roots: { els: ['kim'], odd: null }, talents: [], pills: 0, seed: 7, name: 'Xem Đồ', loops: 1, trips: { mtrai: 1, msong: 1, mtuyet: 1 } };
+const wait = (page, f, arg, timeout = 15000) => page.waitForFunction(f, arg, { timeout, polling: 60 }).then(() => true, () => false);
+const start = async (o = {}) => { const x = await open({ width: 1280, height: 720, save, ...o }); x.page.setDefaultTimeout(40000); await state(x.page, 'title'); return x; };
+const enter = async (page, c) => { if (['bamboo', 'temple', 'huashan'].includes(c)) await page.evaluate((c) => __game.begin({ ...__game.input.loadProgress(), area: c, cleared: [] }), c); else await page.evaluate((c) => __game.openCave({ how: 'solo', c, g: 1 }, 'Xem Đồ'), c); await wait(page, () => __game.state === 'playing', null, 30000); await page.waitForTimeout(700); };
+const parts = {
+  async may() {
+    const x = await start(), { page } = x; await enter(page, 'bamboo'); await page.keyboard.press('KeyM'); const on = await wait(page, () => __game.ui.map.shown, null, 5000); await page.waitForTimeout(400); await page.screenshot({ path: `${OUT}/bando_truc.png` });
+    const a = await page.evaluate(() => ({ stop: __game.engine.paused, marks: document.querySelectorAll('.mark').length, me: !!document.querySelector('.mapland .mapme')?.style.left })); r.check(on && a.stop && a.marks >= 4 && a.me, 'M mở bản đồ, thế giới đứng lại, có dấu và mũi tên', JSON.stringify(a));
+    await page.keyboard.press('KeyM'); const off = await page.evaluate(() => ({ shown: __game.ui.map.shown, stop: __game.engine.paused, act: __game.input.active })); r.check(!off.shown && !off.stop && off.act, 'M lần nữa thì đóng và chơi tiếp', JSON.stringify(off));
+    // Dọn trận đầu để đường trống rồi bấm vào đài ngắm cảnh ở nhánh rẽ
+    await page.evaluate(() => { const g = __game; for (const e of [...g.enemies]) { e.invuln = 0; g.combat.hurt(e, 1e6, g.player); } }); await page.waitForTimeout(500); await page.keyboard.press('KeyM'); await page.waitForTimeout(300);
+    const goal = await page.evaluate(() => { document.querySelector('.mark.view').click(); return __game.auto.goal; }); let d = 99, n = 0; for (; n < 60 && d > 3; n++) { d = await page.evaluate((t) => { const g = __game; for (let i = 0; i < 10; i++) g.behind(0.1); for (const e of [...g.enemies]) if (e.alive && e.alerted) { e.invuln = 0; g.combat.hurt(e, 1e6, g.player); } if (!g.auto.goal && Math.hypot(t.x - g.player.pos.x, t.z - g.player.pos.z) > 3) g.auto.walk(t.x, t.z); return Math.hypot(t.x - g.player.pos.x, t.z - g.player.pos.z); }, goal); }
+    r.check(d < 3, 'bấm một dấu thì tự chạy tới, kể cả nhánh rẽ', `${n} giây, còn ${d.toFixed(1)} m`);
+    await page.keyboard.press('KeyM'); await page.locator('.maptabs .btn', { hasText: 'Thiên hạ' }).click(); await page.waitForTimeout(300); await page.screenshot({ path: `${OUT}/bando_thienha.png` }); await page.locator('.mapstop', { hasText: 'Vạn Cốt Quật' }).click(); await page.locator('.mapsheet .go').click();
+    r.check(await wait(page, () => __game.state === 'playing' && __game.cave?.meta.c === 'mcot', null, 40000), 'chọn màn trên Thiên Hạ thì sang màn đó'); logs.push(...x.logs); await x.browser.close();
+  },
+  async dt() {
+    for (const [w, h] of [[844, 390], [667, 375]]) { const x = await start({ width: w, height: h, touch: true, dpr: 2 }), { page } = x; await enter(page, 'mtuyet'); const b = await page.locator('.t-map .slot').boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); const on = await wait(page, () => __game.ui.map.shown, null, 5000); await page.waitForTimeout(500); await page.screenshot({ path: `${OUT}/bando_${w}.png` });
+      const fit = await page.evaluate(() => { const s = document.querySelector('.mapsheet').getBoundingClientRect(); return s.left >= 0 && s.right <= innerWidth && s.top >= 0 && s.bottom <= innerHeight + 1; }); await page.locator('.maptabs .btn').nth(1).tap(); await page.waitForTimeout(200); await page.screenshot({ path: `${OUT}/bando_${w}_tg.png` }); await page.locator('.mapshut').tap(); const off = await page.evaluate(() => !__game.ui.map.shown && __game.input.active); r.check(on && fit && off, `điện thoại ${w}×${h}: mở bằng nút, vừa màn, đóng được`, JSON.stringify({ on, fit, off })); logs.push(...x.logs); await x.browser.close(); }
+  },
+};
+if (process.argv[2] === 'anh') await Promise.all([['temple', 'huashan', 'mtrai', 'msong'], ['mtuyet', 'mcot', 'msa', 'mlo'], ['mloi', 'mcung', 'mhoang', 'mtien']].map(async (l) => { const x = await start({ save: { ...save, trips: Object.fromEntries(STORY.map((k) => [k, 1])) } }); for (const c of l) { await enter(x.page, c); await x.page.keyboard.press('KeyM'); await x.page.waitForTimeout(500); await x.page.screenshot({ path: `${OUT}/bando_${c}.png` }); await x.page.keyboard.press('KeyM'); await x.page.evaluate(() => __game.toTitle()); await state(x.page, 'title'); } logs.push(...x.logs); await x.browser.close(); }));
+else await Promise.all(Object.entries(parts).filter(([k]) => !process.argv[2] || process.argv[2] === k).map(([k, f]) => f().catch((e) => r.check(false, k, String(e).slice(0, 300)))));
+r.end(logs);
+process.exit();

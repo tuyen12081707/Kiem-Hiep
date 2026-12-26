@@ -14,17 +14,26 @@ import type { Settings } from './SaveStore';
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uVignette: { value: 0.85 }, uHurt: { value: 0 }, uRush: { value: 0 }, uBlood: { value: 0 }, uFade: { value: 0 },
-    uSaturation: { value: 1.06 },
+    uVignette: { value: 0.6 }, uHurt: { value: 0 }, uRush: { value: 0 }, uBlood: { value: 0 }, uFade: { value: 0 },
+    uPx: { value: new THREE.Vector2(1, 1) }, uSharp: { value: TOUCH ? 0.5 : 0.35 },
+    uSaturation: { value: 1.1 }, uContrast: { value: 1.1 }, uShade: { value: new THREE.Color(1, 1, 1) }, uLit: { value: new THREE.Color(1, 1, 1) },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float uVignette,uHurt,uRush,uBlood,uFade,uSaturation; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float uVignette,uHurt,uRush,uBlood,uFade,uSaturation,uContrast; uniform vec3 uShade,uLit; uniform vec2 uPx; uniform float uSharp; varying vec2 vUv;
+    // Làm nét theo tương phản tại chỗ: vùng phẳng được nâng nhiều, cạnh gắt nâng ít nên không viền sáng, hạt li ti của bóng đổ thì bỏ qua
+    vec3 sharp(vec3 c){
+      vec3 n=texture2D(tDiffuse,vUv+vec2(0.,uPx.y)).rgb, s=texture2D(tDiffuse,vUv-vec2(0.,uPx.y)).rgb, e=texture2D(tDiffuse,vUv+vec2(uPx.x,0.)).rgb, w=texture2D(tDiffuse,vUv-vec2(uPx.x,0.)).rgb;
+      n/=1.+n; s/=1.+s; e/=1.+e; w/=1.+w; vec3 m=c/(1.+c), lo=min(m,min(min(n,s),min(e,w))), hi=max(m,max(max(n,s),max(e,w)));
+      vec3 k=-sqrt(clamp(min(lo,1.-hi)/max(hi,1e-4),0.,1.))*mix(.125,.2,uSharp)*smoothstep(vec3(.008),vec3(.045),hi-lo); m=clamp((m+(n+s+e+w)*k)/(1.+4.*k),0.,.985); return m/(1.-m);
+    }
     void main(){
       vec2 d=vUv-.5; vec3 c;
       if(uRush>.01){ c=vec3(0.); for(int i=0;i<7;i++){ float k=float(i)/6.; c+=texture2D(tDiffuse,vUv-d*k*.09*uRush).rgb; } c/=7.; }
-      else c=texture2D(tDiffuse,vUv).rgb;
+      else c=sharp(texture2D(tDiffuse,vUv).rgb);
       float l=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(l),c,uSaturation-uHurt*.25),0.);
+      // Bóng ngả lạnh, sáng ngả ấm, tương phản quanh xám giữa
+      c=pow(c/.18,vec3(uContrast))*.18; c*=mix(uShade,uLit,smoothstep(.02,.7,l));
       c=mix(c,c*vec3(1.18,.78,.76),uBlood*.55);
       float v=dot(d,d); c*=1.-smoothstep(.12,.62,v)*uVignette;
       c+=vec3(.42,.012,.01)*smoothstep(.1,.5,v)*uHurt;
@@ -49,6 +58,8 @@ function recallStep(): number {
   try { return Math.min(LOAD_STEPS.length - 1, Math.max(0, Math.floor(Number(localStorage.getItem(STEP_KEY)) || 0) - 1)); } catch { return 0; }
 }
 
+/** Màu của một khu: nhân vào vùng tối, vùng sáng, và độ tương phản. */
+export interface Tone { shade: number; lit: number; contrast: number }
 export interface EngineHooks {
   /** Chạy đúng 60 lần mỗi giây mô phỏng. */
   fixed(dt: number): void;
@@ -122,9 +133,9 @@ export class GameEngine {
     sc.right = sc.top = 26;
     sc.near = 1;
     sc.far = 120;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.035;
-    this.sun.shadow.radius = 2.4;
+    this.sun.shadow.bias = -0.001;
+    this.sun.shadow.normalBias = 0.12;
+    this.sun.shadow.radius = 1.6;
     this.scene.add(this.sun, this.sun.target, this.hemi);
     for (let i = 0; i < (TOUCH ? 3 : 5); i++) {
       const p = new THREE.PointLight(0xffaa55, 0, 16, 1.8);
@@ -208,13 +219,15 @@ export class GameEngine {
     // Màn hình mật độ cao đã mịn sẵn nên khử răng cưa 2x là đủ
     const samples = Math.min(this.maxSamples, step.samples);
     this.scenePass.samples = samples;
+    this.scenePass.nooks = this.quality !== 'low' && this.loadStep < 2;
     this.renderer.setSize(w, h);
     if (this.lite) { const b = this.renderer.getDrawingBufferSize(new THREE.Vector2()); this.lite.samples = samples; this.lite.setSize(b.x, b.y); return; }
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
+    const b = this.renderer.getDrawingBufferSize(new THREE.Vector2()); (this.grade.uniforms.uPx.value as THREE.Vector2).set(1 / b.x, 1 / b.y);
   }
 
-  setLighting(o: { sunColor: THREE.ColorRepresentation; sunIntensity: number; sunDir: THREE.Vector3; sky: THREE.ColorRepresentation; ground: THREE.ColorRepresentation; hemi: number; exposure: number; bloom: number; env: number }): void {
+  setLighting(o: { tone?: Tone; sunColor: THREE.ColorRepresentation; sunIntensity: number; sunDir: THREE.Vector3; sky: THREE.ColorRepresentation; ground: THREE.ColorRepresentation; hemi: number; exposure: number; bloom: number; env: number }): void {
     this.sun.color.set(o.sunColor);
     this.sun.intensity = o.sunIntensity;
     U.uSunDir.value.copy(o.sunDir).normalize();
@@ -223,6 +236,8 @@ export class GameEngine {
     this.hemi.groundColor.set(o.ground);
     this.baseHemi = o.hemi;
     this.renderer.toneMappingExposure = o.exposure;
+    const tone = o.tone ?? { shade: 0xf4f7ff, lit: 0xfffaf0, contrast: 1.06 }, g = this.grade.uniforms;
+    (g.uShade.value as THREE.Color).set(tone.shade); (g.uLit.value as THREE.Color).set(tone.lit); g.uContrast.value = tone.contrast;
     this.bloom.strength = o.bloom;
     if (this.lite) this.lite.strength = o.bloom;
     this.scene.environmentIntensity = o.env;
@@ -254,8 +269,11 @@ export class GameEngine {
     this.sun.position.set(fx, y, fz).addScaledVector(U.uSunDir.value, 60);
   }
 
+  /** Việc phải xong trước khi compile, Game nối vào để chờ mẫu nhân vật tải lẻ. */
+  beforeWarm: () => Promise<void> = async () => {};
   /** Compile trước mọi shader trong cảnh để chiêu đầu tiên không khựng hình. */
   async warmUp(): Promise<void> {
+    await this.beforeWarm();
     const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
     try {
@@ -284,6 +302,8 @@ export class GameEngine {
     this.advance(dt);
     this.render(dt);
   }
+  /** Tab đang ẩn: chỉ chạy mô phỏng, không vẽ. */
+  idle(dt: number): void { this.last = performance.now(); for (let left = Math.min(dt, 0.5); left > 0; left -= SIM.maxFrame) this.advance(Math.min(left, SIM.maxFrame)); }
   private advance(dt: number): void {
     if (this.paused) return;
     let sim = dt;

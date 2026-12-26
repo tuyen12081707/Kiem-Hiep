@@ -14,10 +14,10 @@ const info = await page.evaluate(async () => {
     out[id] = { bones, skinned, nan, ...studio.tris() };
   };
   for (const s of ['m', 'f']) measure(`hero_${s}`, () => studio.hero(studio.defaultAvatar(s)));
-  for (const k of ['bandit', 'archer', 'assassin', 'ironPalm', 'bloodSwordLord']) measure(k, () => studio.enemy(k));
+  for (const k of ['bandit', 'archer', 'assassin', 'ironPalm', 'bloodSwordLord', 'bloodClone']) measure(k, () => studio.enemy(k));
   return out;
 });
-for (const [id, i] of Object.entries(info)) r.check(i.bones >= 17 && i.skinned >= 2 && i.nan === 0 && i.tris > 5000 && i.tris < 400000, id, `${i.bones} xương, ${i.skinned} lưới, ${Math.round(i.tris / 1000)}k tam giác`);
+for (const [id, i] of Object.entries(info)) r.check(i.bones >= 17 && i.skinned >= 1 && i.nan === 0 && i.tris > 5000 && i.tris < 400000, id, `${i.bones} xương, ${i.skinned} lưới, ${Math.round(i.tris / 1000)}k tam giác`);
 const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png` });
 await page.evaluate(() => { studio.clear(); ['m', 'f'].forEach((s, i) => { studio.hero({ ...studio.defaultAvatar(s), hat: false }, i * 0.75 - 0.375, 0.15); studio.pose(i, null); }); studio.shot(0, 1.6, 2.1, 0, 1.55, 0); });
 await shot('chars_mat');

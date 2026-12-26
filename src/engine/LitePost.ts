@@ -24,7 +24,7 @@ export class LitePost {
 
   constructor(private readonly scene: THREE.Scene, private readonly camera: THREE.Camera, grade: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }) {
     // Mượn nguyên phép chỉnh màu của bản máy tính, chỉ đổi cách lấy mẫu và đầu ra
-    const body = grade.fragmentShader.replace(/texture2D\(tDiffuse,/g, 'src(').replace('void main(){', 'vec3 graded(){').replace('gl_FragColor=vec4(c*(1.-uFade),1.);', 'return c*(1.-uFade);').replace('uniform sampler2D tDiffuse;', '');
+    const body = grade.fragmentShader.replace(/texture2D\(tDiffuse,/g, 'src(').replace('void main(){', 'vec3 graded(){').replace('gl_FragColor=vec4(c*(1.-uFade),1.);', 'return c*(1.-uFade);').replace('uniform sampler2D tDiffuse;', '').replace('uniform vec2 uPx;', '');
     const head = `uniform sampler2D tDiffuse,b1,b2; uniform float uBloom,uExposure; uniform vec2 uPx; vec4 src(vec2 u){ return texture2D(tDiffuse,u); }
       // Làm mượt răng cưa kiểu FXAA rút gọn: chỉ trộn dọc theo cạnh có chênh lệch sáng rõ
       float lm(vec3 v){ v/=1.+v; return dot(v,vec3(.299,.587,.114)); }
@@ -33,7 +33,7 @@ export class LitePost {
         vec2 d=vec2(-((nw+ne)-(sw+se)),(nw+sw)-(ne+se)); d=clamp(d/(min(abs(d.x),abs(d.y))+.01),-5.,5.)*uPx;
         return .5*(src(u-d*.17).rgb+src(u+d*.17).rgb)*.6+.4*.5*(src(u-d*.5).rgb+src(u+d*.5).rgb); }`;
     this.final = pass({ ...grade.uniforms, tDiffuse: { value: this.target.texture }, b1: { value: this.half[0].texture }, b2: { value: this.small[0].texture }, uBloom: { value: 0.5 }, uExposure: { value: 1 }, uPx: { value: this.px } }, `${head}
-      ${body.replace('else c=src(vUv).rgb;', 'else c=smoothSrc(vUv); c+=(texture2D(b1,vUv).rgb*1.1+texture2D(b2,vUv).rgb*2.)*uBloom;')}
+      ${body.replace('else c=sharp(src(vUv).rgb);', 'else c=sharp(smoothSrc(vUv)); c+=(texture2D(b1,vUv).rgb*1.1+texture2D(b2,vUv).rgb*2.)*uBloom;')}
       vec3 fit(vec3 v){ vec3 a=v*(v+.0245786)-.000090537; vec3 b=v*(.983729*v+.4329510)+.238081; return a/b; }
       void main(){ vec3 c=graded()*uExposure/.6;
         c=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*c; c=fit(c);

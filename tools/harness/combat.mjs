@@ -18,7 +18,7 @@ const MOVES = [
   ['swordLance', 'Nhất Kiếm Khai Sơn', 5, ['KeyD'], ['KeyR'], 34, 60],
   ['airWave', 'Thiên Ngoại Phi Tiên', 5, [], ['Space', '+12', 'KeyQ'], 22, 70],
   ['dodgeWave', 'Ảnh Kiếm Truy Hồn', 5, ['KeyD'], ['ShiftLeft', '+10', 'KeyQ'], 18, 50],
-  ['comboThunder', 'Lôi Đình Trảm', 3, [], ['LMB', 'LMB', 'KeyZ'], 24, 60],
+  ['comboThunder', 'Lôi Đình Trảm', 3, [], ['LMB', 'LMB', 'Digit2'], 24, 60],
 ];
 const seen = {};
 for (const [id, name, dist, hold, keys, peak, rest] of MOVES) {

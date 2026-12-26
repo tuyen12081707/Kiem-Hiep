@@ -312,7 +312,7 @@ export class CloudSea {
           float l=clamp(dot(n,uSunDir)*.55+.35,0.,1.)*.6+smoothstep(.25,.7,vH+d*.35-.12)*.55; vec3 lit=mix(uLit,vec3(.55,.10,.06),uBlood), dk=mix(uDark,vec3(.05,.006,.012),uBlood);
           vec3 c=mix(dk,lit,clamp(l,0.,1.)); vec3 v=normalize(vWPos-cameraPosition); c+=uSunGlow*pow(max(dot(v,uSunDir),0.),5.)*.35; gl_FragColor=vec4(wuxiaFog(c,vWPos),1.); }`,
     });
-    const g = new THREE.PlaneGeometry(1000, 1000, 190, 190).rotateX(-Math.PI / 2);
+    const g = new THREE.PlaneGeometry(1000, 1000, TOUCH ? 90 : 190, TOUCH ? 90 : 190).rotateX(-Math.PI / 2);
     // Dồn đỉnh về trung tâm để mây gần mịn, mây xa thưa.
     const p = g.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) {
@@ -349,7 +349,7 @@ export function distantPeaks(count: number, r0: number, r1: number, baseY: numbe
 }
 
 /** Tùng cổ thụ hoặc phong đỏ: thân cong và các tán lá cụm. */
-export function tree(kind: 'pine' | 'maple', seed: number, height: number): THREE.Group {
+export function tree(kind: 'pine' | 'maple' | 'peach', seed: number, height: number): THREE.Group {
   const g = new THREE.Group(), rng = makeRng(seed);
   const pts = [new THREE.Vector3(0, -0.3, 0)];
   let x = 0, z = 0;
@@ -386,7 +386,7 @@ export function tree(kind: 'pine' | 'maple', seed: number, height: number): THRE
   tufts.forEach((t, i) => base.set([t.p.x, t.p.y - 1.5, t.p.z, rng() * 6], i * 4));
   leaf.setAttribute('aBase', new THREE.InstancedBufferAttribute(base, 4));
   const o: PatchOptions = { nearFade: true, translucent: 0.9 };
-  const colors = kind === 'pine' ? [0x1e3a22, 0x35552b] : [0x8c1d10, 0xc8501a];
+  const colors = kind === 'pine' ? [0x1e3a22, 0x35552b] : kind === 'peach' ? [0xd8708e, 0xffd2de] : [0x8c1d10, 0xc8501a];
   const ca = new THREE.Color(colors[0]), cb = new THREE.Color(colors[1]);
   g.add(instanced(leaf, pbr({ color: 0xffffff, roughness: 0.8, side: THREE.DoubleSide }, o),
     tufts.map((t) => ({ x: t.p.x, y: t.p.y, z: t.p.z, rot: rng() * TAU, scale: t.s / 0.62, color: ca.clone().lerp(cb, rng()) })), { depth: depthFor(o) }));

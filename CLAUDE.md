@@ -2,6 +2,12 @@
 
 Game nhập vai hành động kiếm hiệp 3D chạy trên trình duyệt. Vite, Three.js 0.188, TypeScript strict. Cảnh vật, hiệu ứng và âm thanh sinh bằng code. Nhân vật là GLB dựng bằng script Blender trong `tools/blender` (thân nền: Human Base Meshes của Blender Studio, giấy phép CC0), nằm ở `src/assets/models`. Font chữ lấy từ `@fontsource`.
 
+**Chọn nhân vật (26/12/2026):** người chơi chọn một trong `HEROES` (`core/heroes.ts`, chỉ thêm vào **cuối** vì bản lưu ghi số thứ tự ở `avatar.hero`). Ngoại hình ở `HERO_LOOKS`, người giao việc và trưởng lão ở `FOLK_LOOKS` (`rigStyles.ts`). Món riêng (đuôi hồ ly, sừng rồng, cánh, cờ lệnh, râu, trống sấm...) dựng bằng code ở `entities/trinkets.ts`, trùm dùng chung bộ này qua `trinkets`. `reach` giữ tầm đánh người chơi bằng nhau dù vũ khí to nhỏ khác nhau. Y phục số 0 là màu riêng của nhân vật; `dyes: false` là mẫu không nhuộm được. Hiện có 30 nhân vật. Mẫu thêm sau (`ready_coat`, `ready_boxer`..., dựng bằng `tools/blender/build_cast.py`) chỉ tải khi cần qua `ensureModel`; chưa tải xong thì tạm dùng `ready_m` / `ready_f`, và `warmUp()` chờ tối đa 8 giây. Ảnh chân dung ở `src/assets/heroes`, chụp lại bằng `node tools/harness/portraits.mjs` sau khi đổi ngoại hình.
+
+**Mẫu làm sẵn (chốt 25/12/2026):** người chơi dùng mẫu làm sẵn `ready_m` / `ready_f` (CC0, kho Mint) thay cho `hero_*`, bật tắt bằng `READY_MADE` (`rigStyles.ts`). Mẫu là một lưới liền có texture riêng (`region` `whole`), thêm hai xương ống tay `slR` / `slL` do `CharacterRig.hangSleeves` xoay theo trọng lực. Y phục nhuộm bằng `Dye` (`DYES` trong `rigStyles.ts`, shader `garb`, màu đỉnh là mặt nạ: vải 1, tóc 0.5, da 0). Phụ kiện từng đường tu và kiếm `jian` ở `entities/attire.ts`, chọn theo `avatar.regalia`. Khi bật, màn Dung Mạo là lưới chọn nhân vật, y phục, pháp y rồi mới tới đường tu và `npm run harness face` không áp dụng. Dựng lại: `blender -b --factory-startup -P tools/blender/build_ready.py -- tools/blender/ready <thư mục tạm>` rồi `node tools/blender/pack.mjs <thư mục tạm> src/assets/models`.
+
+Kẻ địch cũng dùng mẫu làm sẵn: `ready_bandit`, `ready_archer`, `ready_assassin`, `ready_palm`, gắn xương bằng `tools/blender/build_foes.py` (tham số giống `build_ready.py`). Huyết Ma Kiếm Tôn và phân thân là `ready_m` nhuộm lại (`Dye.hair` nhuộm cả tóc) với `attire: 5`. Cung liền trong tay mẫu nên `weapon` là `yumi`. `bandit.glb`, `archer.glb`, `assassin.glb`, `palm.glb`, `lord.glb`, `hero_*.glb` không còn được nạp.
+
 ## Lệnh
 
 | Lệnh | Việc |
@@ -17,10 +23,28 @@ Game nhập vai hành động kiếm hiệp 3D chạy trên trình duyệt. Vite
 | `node tools/harness/daotu.mjs` | Con đường tu luyện, linh căn, thiên phú, độ kiếp |
 | `npm run pk` | Máy chủ giả lập cho tỷ thí (Java 21). Bản dev tự nối vào |
 | `node tools/harness/pk.mjs [danh\|mang]` | Hai trình duyệt đấu nhau thật qua máy chủ giả lập, cần `npm run pk` đang chạy. Hoặc `npm run harness pk`. `PK_LIVE=1`: qua máy chủ thật |
+| `npm run harness so` | Sổ tu sĩ: ghi đá, chống sửa số, mất mạng gửi bù, đổi máy |
+| `npm run harness town` | Tiên Thành: gặp nhau, chat, chặn, mời tỷ thí. Cần `npm run pk` |
+| `npm run harness cave` | Bí Cảnh một người, và ba trình duyệt đi chung (`doi`, cần `npm run pk`) |
+| `npm run harness biky phoban bang` | 20 bí kỹ của các đường tu, 20 bí cảnh (thêm tên khu: `node tools/harness/phoban.mjs loi,bang`), bố cục các bảng trên 4 cỡ màn |
+| `npm run harness nha` | Động phủ: trồng, thu, ghé nhà nhau, hái trộm. Cần `npm run pk` |
+| `npm run harness quanhe` | Đạo hữu: tông môn (`tong`), đạo lữ, sư đồ và Song Tu Cảnh qua hai trình duyệt (`doi`, cần `npm run pk`), bố cục (`man`) |
+| `npm run harness hanhtrinh` | 13 màn: người giao việc (`nguoi`), bảng qua màn (`chinh`, `moi`), Thiên Hạ Đồ (`bando`), bố cục (`man`). `node tools/harness/hanhtrinh.mjs thanh`: trưởng lão trong thành, cần `npm run pk` |
+| `node tools/harness/phoban.mjs hanhtrinh` | Đi hết mười màn mới, ép trùm nổi cuồng. `node tools/harness/fps.mjs mtien`: đo nhịp một màn |
+| `npm run harness hang` | Đấu trường, Thiên Yêu, đăng nhập Google, bảng xếp hạng. Cần `npm run pk`. Phần `yeu` vặn giờ máy chủ: xóa sổ dev trước khi chạy, nếu không kỳ săn đã được phát thưởng rồi |
+| `npm run harness cho` | Vạn Bảo Lâu, khảm ngọc, linh địa, Thần Thú. Phần `cho` và `chien` vặn giờ máy chủ nên chạy riêng |
+| `npm run harness arms auto bando` | Sáu kiểu binh khí, treo máy (phím, tab ẩn, tháp), bản đồ phím M. `node tools/harness/auto.mjs do 1,3 0,14`: đo số lần thua trước khi qua từng bí cảnh theo cảnh giới và nhân vật. `node tools/harness/bando.mjs anh`: chụp bản đồ 12 màn |
+| `HARNESS_URL=<url> node tools/harness/livemoi.mjs` | Bản đã deploy: bản đồ, treo máy, cung thủ. Không để lại sổ thử |
+| `npm run harness camera` | Lăn chuột, chụm hai ngón, camera không chui đất, chơi lại bí cảnh đúng bản đồ |
+| `npm run harness feel` | Phản kích (`phan`), vùng báo đòn (`vung`), thẻ chúc phúc của tháp (`thap`) |
 | `node tools/harness/gpu.mjs [khu]` | So chi phí GPU của từng phần cảnh trên bản điện thoại |
 | `node tools/harness/facecal.mjs <canonical_face_model.obj> <thư mục ảnh>` | Đo lại `src/assets/face/basis.json`, cần khi đổi hình khuôn mặt trong Blender. Không commit ảnh |
 | `node tools/harness/live.mjs <url>` | Kiểm tra bản đã deploy: đủ GLB, tạo dung mạo, Tiếp Tục |
 | `node tools/harness/livepk.mjs <url>` | Bản đã deploy: máy tính và điện thoại gặp nhau bằng link mời |
+| `node tools/harness/livecave.mjs <url>` | Bản đã deploy: hai người lập đội đi bí cảnh qua máy chủ thật |
+| `node tools/harness/liveso.mjs <url>` | Bản đã deploy: lập sổ, đổi máy bằng mã, ghé nhà nhau. Mỗi lần chạy để lại 3 sổ thử |
+| `node tools/harness/livequanhe.mjs <url>` | Bản đã deploy: lập tông môn, chat, bái sư, rồi giải tán. Để lại 2 sổ thử |
+| `HARNESS_URL=<url> node tools/harness/livehanhtrinh.mjs` | Bản đã deploy: Tiếp Tục vào màn 4, nhận việc của NPC. Không để lại sổ thử |
 | `npx firebase-tools deploy --only database,auth -P vodai` | Đưa luật võ đài lên máy chủ tỷ thí, chạy sau khi sửa `database.rules.json` |
 | `npx firebase-tools deploy --only hosting` | Deploy `dist/`, chạy `npm run build` trước |
 | `npm run models` | Dựng lại nhân vật bằng Blender và nén. Cần tệp thân nền, xem đầu `tools/blender/build.sh` |
@@ -51,6 +75,7 @@ src/
     CombatSystem.ts     Hitbox/hurtbox, gạt, đỡ, thanh thế, phá thế
     SkillSystem.ts      Bốn tuyệt kỹ, chuỗi liên hoàn
     MoveSystem.ts       Biến chiêu theo hướng hoặc nối đòn
+    PathArts.ts         Bí kỹ của bốn đường tu
     ArtSystem.ts        Thần thông, linh kiếm của biến chiêu, lôi kiếp, năng lực cảnh giới khi đánh trúng
     Projectiles.ts      Ám khí và kiếm khí
   entities/
@@ -67,12 +92,14 @@ src/
   world/
     WorldBuilder.ts     Nạp khu vực, trời, ánh sáng, huyết nguyệt
     Collision.ts        Vật cản tròn/hộp, biên, độ cao mặt đất, raycast
-    areas/              BambooForest, AncientTemple, HuaShan, TitlePeak
+    kit.ts              Nạp và gắn vật liệu cho bộ cảnh `src/assets/scene`
+    areas/              WildLands (mọi màn, bí cảnh và Tiên Thành), Homestead, SelectStage, TitlePeak
   game/
     Game.ts             Máy trạng thái, lock-on, tiến trình, nối sự kiện
     Encounters.ts       Kích hoạt trận, kết giới Boss, ghi nhận đã dọn
+    AutoPilot.ts        Treo máy, và tự chạy tới chỗ chỉ trên bản đồ
     context.ts          GameContext (hệ thống dùng chung) và GameEvents
-  ui/                   TouchPad (cần gạt và nút ảo), UIManager (DOM), AvatarPanel (màn Dung Mạo), style.css, icons.ts
+  ui/                   TouchPad (cần gạt và nút ảo), UIManager (DOM), AvatarPanel (màn Dung Mạo), AtlasPanel (Thiên Hạ Đồ ở màn hình chính), MapPanel (bản đồ phím M), FolkPanel (nói chuyện), style.css, icons.ts
   assets/models/        GLB nhân vật, sinh bằng `npm run models`, không sửa tay
 tools/
   blender/              Script dựng nhân vật và nén GLB
@@ -108,6 +135,9 @@ Quy tắc phụ thuộc: các hệ thống nói chuyện qua `GameContext` và `
 - Sương nằm trong shader qua uniform `U`, không dùng `scene.fog`.
 - MSAA có thể nội suy `vUv` ra ngoài 0..1: luôn bọc `max(…, 0.)` trước `pow`.
 
+- `ScenePass` có bóng khe (AO) nửa độ phân giải, chỉ trên máy tính mức Vừa và Cao, nấc tải 0 và 1. Phải lấy mẫu đúng tâm điểm ảnh của lớp độ sâu, lệch là mặt phẳng nổi sọc.
+- `LitePost` dựng shader bằng cách thay chuỗi trong `GradeShader`: sửa một bên thì sửa cả hai.
+
 ### Điện thoại
 
 - `TOUCH` (`engine/device.ts`) quyết định một lần lúc nạp trang. `UIManager.buildTouch` dời chính các ô chiêu của HUD vào `.pad`; CSS riêng nằm sau `.touch` ở cuối `style.css`.
@@ -117,7 +147,7 @@ Quy tắc phụ thuộc: các hệ thống nói chuyện qua `GameContext` và `
 - `adapt()` ở nấc thấp nhất mà vẫn chậm thì thử vẽ nét lại: nhịp không đổi nghĩa là máy bị khóa nhịp (tiết kiệm pin 30 fps), giữ nét và nhớ trần đó.
 - Chữ nhắc phím dùng `K()` / `keyName` / `inputName` để đổi theo thiết bị, không viết cứng tên phím.
 
-- Điện thoại dùng `LitePost` thay chuỗi EffectComposer, 3 PointLight thay vì 5, và nhiễu đọc từ texture (`noiseTexture`). Shader nào dùng `NOISE_GLSL` mà không trải `U` thì phải trải `NOISE_UNIFORMS`, thiếu là đen màn hình trên điện thoại còn máy tính vẫn đúng.
+- Điện thoại dùng `LitePost` thay chuỗi EffectComposer, 3 PointLight thay vì 5, và nhiễu đọc từ texture (`noiseTexture`). Shader nào dùng `NOISE_GLSL` mà không trải `U` thì phải trải `NOISE_UNIFORMS`, thiếu là đen màn hình trên cả máy tính lẫn điện thoại.
 - `adapt()` ghi nấc tải vào `than-kiem-luc.load`, lần sau bắt đầu từ nấc đó lùi một. Mở trang với `?fps` để hiện bảng đo.
 - Bắt buộc xoay ngang: `.turn` (CSS) và `UPRIGHT` (`Game.ts`) dùng chung điều kiện dọc và rộng tối đa 600px, sửa thì sửa cả hai. Cầm dọc thì tự tạm dừng, xoay lại tự chơi tiếp.
 
@@ -157,21 +187,35 @@ Mỗi đòn là một `AttackDef`: **windup → active → recovery** tính bằ
 | E | Lăng Ba Vi Bộ | 12 | 1.6s | 40 Linh Thạch |
 | R | Vạn Kiếm Quy Tông | 50 | 14s | 70 Linh Thạch, Trúc Cơ |
 
+### Phím và ô chiêu
+
+Phím 1 2 3 4 là bốn ô chiêu, người chơi đặt chiêu nào vào ô nào cũng được (`Loadout`, `act({ t: 'slot', id, i })`, ô trống là `null`). 5 uống rượu, 6 / I và 7 pháp bảo, G đổi ngũ hành (đang đánh thì nhảy tới hệ khắc địch), Z treo máy, H ngự kiếm, T thiền, M bản đồ. Ngự kiếm không nằm trong ô. Nút HUD nào luôn bật thì phải thêm vào danh sách bỏ qua của `tools/harness/bot.js`, nếu không bot bấm mãi.
+
+### Kiểu binh khí
+
+`core/arms.ts`: kiếm, song thủ, trọng binh, trượng, cung, ám khí, mỗi nhân vật một kiểu (`arms` trong `HEROES`). Chuỗi chém, chiêu Q và tầm đánh khác nhau; ba kiểu sau đánh xa bằng `Projectiles` (`fx/bolts.ts`).
+
 ### Thần thông
 
 Số liệu ở `SKILLS` và `ART`, xử lý ở `ArtSystem` (riêng ngự kiếm ở `Player`). Giá 0 nghĩa là được tặng khi đột phá, và `parseProgress` tự bù cho bản lưu cũ.
 
-| Phím | Tên | Nội lực | Hồi chiêu | Điều kiện |
+| Ô | Tên | Nội lực | Hồi chiêu | Điều kiện |
 |---|---|---|---|---|
-| X | Ngũ Hành Linh Phù | 16 | 5s | 30 Linh Thạch |
-| Z | Cửu Thiên Dẫn Lôi | 26 | 8s | 55 Linh Thạch, Trúc Cơ |
-| B | Thanh Liên Kiếm Trận | 38 | 16s | 90 Linh Thạch, Kết Đan |
+| 1-4 | Ngũ Hành Linh Phù | 16 | 5s | 30 Linh Thạch |
+| 1-4 | Cửu Thiên Dẫn Lôi | 26 | 8s | 55 Linh Thạch, Trúc Cơ |
+| 1-4 | Thanh Liên Kiếm Trận | 38 | 16s | 90 Linh Thạch, Kết Đan |
 | H | Ngự Kiếm Phi Hành | 5, rồi hao dần | 0.6s | Kết Đan |
-| N | Kim Thân Pháp Tướng | 45 | 40s | Nguyên Anh |
-| Y | Phiên Thiên Chưởng | 55 | 22s | Hóa Thần |
-| U | Hư Không Kiếm Vực | 65 | 38s | Luyện Hư |
+| 1-4 | Kim Thân Pháp Tướng | 45 | 40s | Nguyên Anh |
+| 1-4 | Phiên Thiên Chưởng | 55 | 22s | Hóa Thần |
+| 1-4 | Hư Không Kiếm Vực | 65 | 38s | Luyện Hư |
 
 Khi bay, `pos.y` vẫn nằm trên mặt đất, độ cao chỉ ở `rig.lift` (`liftY`). `land()` cộng độ cao vào `pos.y` rồi để rơi tự nhiên.
+
+### Bí kỹ theo đường tu
+
+`PATH_ART` (`balance.ts`), xử lý ở `combat/PathArts.ts`. Mỗi đường bảy chiêu, trong đó một chiêu theo cả đường và đạo (`dao`: tiên hoặc ma). Chiêu đầu được tặng khi chọn đường (`learnGifts`). `fits()` quyết định ai học được chiêu nào. Mang tối đa 4 chiêu. Mỗi đường còn một nhát kết riêng cho chuỗi chém.
+
+Luyện chiêu: `MASTERY`, trọng 1 đến 5, tốn điểm ngộ tính từ cấp (`insight`), hành động `train` và `forget`.
 
 ### Biến chiêu
 
@@ -190,7 +234,7 @@ Số liệu ở `MOVES`, `MOVE`, `MOVE_ATTACKS`; luật chọn là hàm thuần 
 | A / D + R | Nhất Kiếm Khai Sơn | 32 | 10s |
 | Nhảy, Q | Thiên Ngoại Phi Tiên | 18 | 5s |
 | Né, Q | Ảnh Kiếm Truy Hồn | 16 | 4s |
-| Chuột trái x2, Z | Lôi Đình Trảm | 22 | 6s |
+| Chuột trái x2, ô có Dẫn Lôi | Lôi Đình Trảm | 22 | 6s |
 
 ### Thiền
 
@@ -214,6 +258,8 @@ Nhảy, né, đỡ và tuyệt kỹ cắt được đòn đang ra ở pha windup
 | Thiết Chưởng Hộ Pháp | Kim | 2100 | 230 | 31 | 230 |
 | Huyết Ma Kiếm Tôn | Hỏa | 6400 | 300 | 33 | 500 |
 
+Chỉ gặp trong bí cảnh: Kiếm Tu Ma Hóa (`swordsman`), Đồng Giáp Vệ (`monk`), và bốn Boss `iceQueen`, `shadowKing`, `arrowSage`, `earthSage`. Số liệu ở `ENEMIES`.
+
 Huyết Ma Kiếm Tôn không thể tụt dưới 50% máu trước khi chuyển Phase 2 (huyết nguyệt, 2 phân thân, bộ đòn `LORD_PHASE2`).
 
 ### Tu luyện
@@ -234,6 +280,63 @@ Huyết Ma Kiếm Tôn không thể tụt dưới 50% máu trước khi chuyển
 Bản lưu chỉ ghi chỉ số cảnh giới, nên không được chèn cảnh giới mới vào giữa danh sách. Lôi kiếp luôn chừa lại ít nhất 1 máu. "Hành tẩu lại" tăng `cycle`: địch mạnh hơn và rơi nhiều đá hơn theo `CYCLE`.
 
 Giá mỗi tầng = `base + growth × tầng hiện tại` (`UPGRADES`). Đường chính cho khoảng 720 Linh Thạch trước Boss cuối. Đả tọa ở bồ đoàn làm quái thường xuất hiện lại để luyện thêm. Chết không mất Linh Thạch. Test kinh tế sẽ báo lỗi nếu đường chính không đủ học mọi chiêu phải mua.
+
+### Cấp và nhiệm vụ
+
+- `core/level.ts`: cấp suy ra từ tu vi, `realm * 10 + bậc`, **không lưu riêng**. Đầy bậc 10 mới được đột phá.
+- `core/quests.ts`: chuỗi `CHAPTERS`, việc hằng ngày, lệnh săn. Nhận bằng `act({ t: 'claim' })`, bị từ chối khi tu vi đã đầy để khỏi mất thưởng. Chỉ thêm bước vào cuối `CHAPTERS`, vì bản lưu ghi số thứ tự.
+- `tests/pace.test.ts` mô phỏng cả chặng tới Chân Tiên và báo lỗi nếu nhanh dưới 2 giờ hoặc chậm quá 10 giờ. Chỉnh nhịp bằng `CAVE.tu`, `TOWER.tu`, `roadTu` (`hero.ts`); bài mô phỏng cũng chặn việc cày đường chính hay tháp nhanh hơn 2 giờ.
+
+### Bí cảnh
+
+20 nơi ở `CAVES` (`core/cave.ts`), mỗi nơi có thể trỏ `site` sang một mặt bằng của `core/sites.ts`, không có thì dùng khu gốc `area`, kèm ánh sáng riêng (`world/caveLooks.ts`; sương và màu của nhóm `PLAIN` được `thin` làm mỏng và sáng lên) và luật riêng (`rule`: hệ, máu, tốc độ, `hazard`, `burst`...). Mã nơi chỉ gồm chữ thường, tối đa 8 ký tự, vì `database.rules.json` kiểm tra. Tai ương và xác nổ do từng máy tự áp lên người chơi của mình và không bao giờ hạ gục.
+
+### Độ khó và khổ luyện
+
+`HARD`, `BOSS_EDGE`, `GRIT` ở `core/cave.ts`, áp trong `caveFoe` (trừ Thiên Yêu, bang chiến, Song Tu Cảnh). Nhân vật vừa sức thường thua vài lần mới qua. Mỗi lần thua gửi `act({ t: 'fail', c, p })`: thêm một tầng khổ luyện (công +8%, chịu đòn −4%, tối đa 10) và chút tu vi theo quãng đường đã đi; qua được thì hết tầng. Đổi số thì đo lại bằng `auto.mjs do`.
+
+### Treo máy
+
+`game/AutoPilot.ts`, phím Z. Lái qua `input.pilot` nên mọi luật chiến đấu giữ nguyên; người chơi chạm phím chạy là nhường. Tắt trong võ đài và Tiên Thành.
+
+- Tab ẩn: `engine/backstage.ts` gõ nhịp bằng Worker, gọi `Game.behind()` thay cho `frame`. Đồng hồ nào chỉ nằm trong `frame` thì sẽ đứng khi tab ẩn (từng làm bảng Bại Trận không hiện); đặt nó vào `behind`.
+- Linh khí (`FLOW` ở `core/hero.ts`): đánh liên tục quá nhanh thì tu vi từ việc đánh còn 8%, nghỉ là hồi. Chạy ở máy chủ. `tests/pace.test.ts` chặn cả hai phía.
+
+### Bản đồ phím M
+
+`ui/MapPanel.ts`, ảnh khu chụp từ trên cao bằng `world/mapShot.ts` (tắt sương và phần làm mờ rồi trả lại, giữ một ảnh cho mỗi khu). Bấm một chỗ thì `auto.walk` tự chạy tới theo `routeOn` (`core/sites.ts`). Đi một mình thì thế giới dừng khi mở, trừ lúc treo máy. Tab Thiên Hạ là bức họa 13 màn. Không mở được trong võ đài và tháp.
+
+### Mặt bằng và cảnh
+
+Làm lại toàn bộ ngày 26/12/2026. Mặt bằng (đường đi, bãi đánh, điểm hiện, tượng nghỉ, cổng) ở `core/sites.ts`, hàm thuần, máy chủ cũng đọc. `areas/WildLands.ts` đắp cảnh lên mặt bằng theo `Theme`: ba màn chính (`MAIN`), mười màn hành trình, bí cảnh và Tiên Thành cùng một bộ dựng. Vật thể lấy từ `src/assets/scene/*.glb`, dựng bằng `tools/map/build_kit.py` (Blender), vật liệu gắn theo tên mảng trong `world/kit.ts`.
+
+- Số hiệu trận cũ không được đổi vì bản lưu ghi theo số hiệu; trận mới mang số mới.
+- Tọa độ phải nằm trong ±200 (x, z) và −60..120 (y), vì gói tin mạng kẹp số.
+- Nạp cảnh bí cảnh luôn qua `Game.loadCave`, đừng so `world.area.id`: mọi nơi có `site` đều mang mã `wild`.
+- Bài thử tự chơi (`tools/harness/bot.js`) lấy đường đi từ `core/sites.ts`.
+- Camera cao (`TILT`, `distance` 8.6). Lăn chuột hoặc chụm hai ngón đổi `settings.reach`. Vật nằm giữa camera và người chơi mờ đi nhờ `nearFade: 'cut'` và uniform `uHero`; vật cảnh mới đứng gần đường đi nên bật cờ này.
+- Mẫu nặng rút gọn lúc nạp bằng `lighter` (`kit.ts`), phải có cờ `'Prune'`, bỏ cờ là mỗi tòa tháp ở xa còn nguyên 60 nghìn tam giác. Bản điện thoại hiện vẽ khoảng 350 đến 790 nghìn tam giác mỗi khung.
+- Chừa trống chỗ camera đứng ở điểm vào màn (`keep` sau `nodes[0]`).
+- Đang chạy bài kiểm thử thì đừng sửa `src/`: Vite nạp lại trang và bài hỏng oan. Máy chủ dev chạy lâu, sửa nhiều thì `link.ts` bị nạp hai bản, bài `pk mang` hỏng; khởi động lại là hết.
+- Bóng đổ: `normalBias` 0.12 và `bias` −0.001. Hạ xuống là áo trắng nổi lốm đốm.
+
+### Hành trình 13 màn
+
+Ba màn chính, rồi mười màn `m*` là bí cảnh một người có `story: 1..10` trong `core/cave.ts` (`STORY_IDS`, nằm ngoài `CAVE_IDS`). Bố cục ở `core/sites.ts`, cảnh dựng bằng `areas/WildLands.ts`, phản diện ở `core/villains.ts`.
+
+- `storyShut` quyết định màn nào mở: phá đảo trước, đi lần lượt, đủ cảnh giới. Máy chủ xét lại trong `act({ t: 'clear' })`.
+- "Tiếp Tục" qua `Game.carryOn`: đã phá đảo thì vào màn kế, thiếu cảnh giới thì mở Thiên Hạ Đồ và nói lý do. Nút đi tiếp ở mọi bảng lấy từ `onward()`.
+- Trạng thái `spoils` là lúc hiện bảng Qua Màn hoặc Bại Trận. Ở ba màn chính bảng hiện 2.4 giây sau khi cổng mở (`boardT`).
+- `rage` trong định nghĩa trùm: bộ đòn khi còn nửa máu, `call` là quân được gọi. `tint` trong kiểu dáng nhuộm cả mẫu.
+- Loại địch mới phải thêm vào **cuối** `EnemyKind`, vì gói tin gửi số thứ tự.
+
+### Người giao việc
+
+`core/npcs.ts` (hàm thuần, mười người), `game/Folk.ts` (dựng người trong khu, đẩy người chơi ra khỏi thân), `ui/FolkPanel.ts` (bảng nói chuyện, dấu trên đầu). Trưởng lão trong thành trùng tên với `ELDERS` (`net/town.ts`) và do `Town` dựng.
+
+- Tiến độ ở `quest.folk`: `s` là số việc đã xong, `on` là đang làm. Có mục nghĩa là đã gặp.
+- Nhận bằng `act({ t: 'meet', w })`, lĩnh thưởng bằng `act({ t: 'claim', q: 'n:<id>' })`. Chỉ thêm việc vào **cuối** danh sách `errands`.
+- Thưởng tu vi tính theo `Npc.realm`, nên giúp người cũ ở cảnh giới cao không nhanh hơn đi bí cảnh. `tests/pace.test.ts` đã gồm các việc này.
 
 ### Đạo tu, linh căn, thiên phú
 
@@ -261,6 +364,56 @@ Dữ liệu thuần ở `core/build.ts`: 4 con đường (kiếm, pháp, thể, 
 - `LIVE` trong `link.ts` để trống thì nút Tỷ Thí ẩn ở bản build. Gói Spark giới hạn 100 kết nối cùng lúc.
 - Link mời: `?phong=mã`.
 
+## Nhiều người một khung
+
+Tiên Thành, Bí Cảnh, động phủ dùng chung Firebase của võ đài, luật ở nhánh `town` và `cave` trong `database.rules.json`. Luật đã có trên máy chủ thật (26/12/2026); bản dev dùng máy giả lập.
+
+- `game/Town.ts` + `net/town.ts`: tối đa 5 người một thành, thẻ tu sĩ, chat, chặn, báo xấu, mời tỷ thí và bí cảnh. Người rời đi vẫn để lại thân ngồi thiền (`Mirror.ts`).
+- `game/Cave.ts` + `core/cave.ts`: tối đa 3 người. **Trưởng đội (`meta.h`) chạy AI của địch**, thành viên chỉ dựng theo gói tin và tự phân xử đỡ, gạt, né cho mình, rồi gửi sát thương về trưởng đội. Trưởng đội rời thì người khác nhận quái. `meta.n` đổi là cả đội đi lại từ đầu.
+- `game/Estate.ts` + `areas/Homestead.ts` + `ui/HomePanel.ts`: động phủ dùng lại lớp `Town` với khu `home`. Không có mạng thì dùng nối kết giả `ALONE`. Sổ bằng hữu chỉ lưu trên máy (`than-kiem-luc.banbe`).
+- Link mời: `?bicanh=mã`, `?nha=mã`. Mã động phủ có dạng `t` và 16 chữ số hex.
+
+## Sổ tu sĩ (máy chủ giữ nhân vật)
+
+- Mọi thay đổi tài sản đi qua hàm thuần `act(hero, action, now, strict)` trong `core/hero.ts`. Máy khách gọi `Player.do(a)`, `Ledger` (`net/realm.ts`) xếp hàng gửi, máy chủ (`server/realm.ts`) chạy lại đúng hàm đó và quyết định. **Không cộng đá, tu vi, đồ bằng đường khác.**
+- `strict` là phía máy chủ: có giới hạn nhịp hạ địch, nhịp mở rương, và từ chối mật lệnh.
+- Bản dev chạy máy chủ ngay trong Vite ở `/so`, dữ liệu ở `node_modules/.cache/so-tu-si`. Đường `/so/__chin` chỉ để kiểm thử: cho cây chín ngay.
+- Bản build đọc `LIVE` trong `net/realm.ts`, đang trỏ tới Worker `than-kiem-luc-so-tu-si` (từ 26/12/2026). Để trống thì chơi ngoại tuyến. Sửa `server/` hoặc `core/hero.ts` (và những gì nó dùng) thì đưa cả hai lên: `npx wrangler deploy -c server/wrangler.jsonc` rồi mới tới hosting, vì máy chủ chạy lại cùng hàm `act`.
+- Hạn mức miễn phí 100.000 lượt gọi mỗi ngày dùng chung cho cả tài khoản Cloudflare, có cả máy chủ của ReadBook. Đừng hạ `EVERY`, `IDLE` trong `net/realm.ts`.
+- `core/items.ts`: sáu ô trang bị, nguyên liệu, đan, cây trồng, công trình, linh thú, pháp bảo. `core/tower.ts`: thẻ chúc phúc.
+
+## Tông môn, đạo lữ, sư đồ
+
+Luật và số liệu ở `core/ties.ts` (hàm thuần), máy chủ ở `server/social.ts`, giao diện ở `ui/SocialPanel.ts` (mục Đạo Hữu ở menu chính và bảng tạm dừng) và nút Ngỏ lời trên thẻ tu sĩ.
+
+- Máy chủ giữ mọi quan hệ. `Hero.ties` chỉ là bản chép để `heroMods` và `tuSpeed` tính chỉ số; `Bonds.refresh` đối chiếu lại mỗi lần gọi.
+- Việc quan hệ đi qua `/soc` (`Ledger.social`), làm ngay và cần mạng. Chỉ học kỹ năng tông môn là `act({ t: 'sart' })`.
+- **Không bao giờ gọi `act()` trên sổ người khác**: nó dời `seen` và làm họ mất tu vi bế quan. Quà cho người khác bỏ vào `acc.gifts`, họ nhận ở lần đồng bộ của mình. `robbed` là ngoại lệ, đã được chừa.
+- Mọi lần đọc sổ ở máy chủ qua `Realm.load`, vì sổ cũ thiếu mục mới. Trong `Bonds` xét đủ điều kiện rồi mới sửa, vì cuối lượt luôn ghi.
+- Thân mật chỉ tăng khi cả hai máy cùng khai một bí cảnh trong 5 phút (`clear.w`, `Bonds.together`).
+- Không cho rút quỹ tông môn và không cho tặng đá: sổ mới lập nhận được tối đa 5000 đá nên sẽ thành chỗ bơm đá.
+- `CAVES.tinh` (Song Tu Cảnh) có `duo: true`: nằm trong `ALL_CAVE_IDS` nhưng không trong `CAVE_IDS`. Hai người dùng chung một mã phòng, `openCave({ how: 'pair' })` tự chọn người dẫn.
+- Chat tông môn hỏi máy chủ 10 giây một lần, chỉ khi đang mở bảng và vừa thao tác trong 5 phút, để giữ hạn mức.
+- `clear` và `kill` khai bậc cao hơn mức mình tới được thì được thưởng theo bậc cao nhất của mình, để đồ đệ đi cùng sư phụ vẫn có phần.
+
+## Tranh hạng, chợ, bang chiến
+
+Luật ở `core/rank.ts`, `core/market.ts`, `core/war.ts` (hàm thuần), máy chủ ở `server/rank.ts`, `server/market.ts`, `server/war.ts`, giao diện ở `ui/RankPanel.ts` và `ui/MarketPanel.ts`.
+
+- Đấu trường: máy chủ ghép cặp và giữ điểm. Hai bên khai kết quả lệch nhau thì trận bỏ. Hai người chỉ gặp nhau tính điểm `samePair` trận mỗi ngày.
+- Thiên Yêu: mỗi phòng đánh Boss của mình, máy chủ giữ máu chung và chặn khai quá `raidCap`.
+- Chợ: hàng rời túi lúc rao, tiền về qua `post`. Sổ dưới một ngày tuổi chưa được buôn bán, giá nguyên liệu có sàn và trần, mỗi ngày có hạn mức. Đừng nới các chặn này: chúng chống bơm đá từ sổ mới.
+- Thân yêu cầu gửi máy chủ đã có `id` và `key`, nên không đặt trường nào của lệnh trùng hai tên đó.
+- Đăng nhập Google: `net/google.ts` và `server/google.ts` (tự kiểm chữ ký, không tin máy khách). Nút tự ẩn khi Firebase chưa bật.
+- Đường chỉ có ở bản dev: `/so/__do` sửa thẳng sổ, `/so/__gio` vặn giờ máy chủ, `/so/__chin` cho cây chín.
+
+## Cảm giác đánh
+
+- Đỡ hoặc gạt xong bấm chuột trái là Phản Kiếm (`COUNTER`, `riposte`), không áp dụng khi tỷ thí.
+- Vùng báo đòn vẽ bằng `VfxSystem` (`warnFan`, vòng, vệt), `EnemyFactory.begin` tự gọi cho mọi đòn cận chiến.
+- Tiếng đánh thật ở `src/assets/sounds`, nguồn và giấy phép trong `NGUON.md`. Chưa tải xong thì dùng tiếng tổng hợp.
+- Mỗi khu có `Tone` riêng (tương phản, màu vùng tối, màu vùng sáng).
+
 ## Va chạm
 
 - Mọi dịch chuyển ngang phải qua `Actor.moveBy()`: chia nhỏ quãng đường, đẩy khỏi vật cản, giữ trong biên, bám mặt đất. **Không** gán thẳng `pos.x` hoặc `pos.z`.
@@ -279,5 +432,7 @@ Dữ liệu thuần ở `core/build.ts`: 4 con đường (kiếm, pháp, thể, 
 **Tuyệt kỹ mới**: thêm `SkillId`, khai báo `SKILLS`, xử lý trong `SkillSystem`, biểu tượng ở `icons.ts`, phím ở `InputManager`.
 
 **Biến chiêu mới**: thêm `MoveId`, khai báo `MOVES`, luật trong `pickMove`, xử lý trong `MoveSystem.start`, thêm vào danh sách trong `tools/harness/combat.mjs`.
+
+**Màn mới kiểu hành trình hoặc bí cảnh**: thêm mặt bằng vào `SITES` (`core/sites.ts`), `Theme` trong `WildLands.ts`, rồi trỏ `site` tới.
 
 **Khu vực mới**: viết `buildX(): Area` trong `world/areas/`, thêm `AreaId`, đăng ký ở `WorldBuilder`, đặt tên ở `AREA_NAMES`, nối `portalTo` từ khu trước, thêm vào danh sách trong `tests/world.test.ts` để được fuzz va chạm.

@@ -5,17 +5,19 @@ const r = report('đạo tu'), saved = (p) => p.evaluate(() => JSON.parse(localS
 const tao = async () => {
   const { browser, page, logs } = await open();
   await state(page, 'title'); await page.click('text=Bắt Đầu Hành Tẩu'); await state(page, 'avatar');
+  if (await page.locator('.cast').count()) await page.click('text=Chọn đường tu');
   await page.click('.path >> text=Pháp Tu');
   // Gõ tên có các phím tắt của game (K mở mật lệnh, C mở tu luyện, Esc)
   await page.fill('.name input', ''); await page.locator('.name input').pressSequentially('Kha Cẩm Thiên');
   r.check(await page.evaluate(() => __game.state === 'avatar' && document.querySelector('.name input').value === 'Kha Cẩm Thiên'), 'gõ tên không kích hoạt phím tắt');
   const roots = await page.textContent('.fate .roots .line'); for (let i = 0; i < 6; i++) await page.click('.fate .dice');
   r.check(roots.length > 5, 'thử lại linh căn', `${roots} → ${await page.textContent('.fate .roots .line')}`);
-  await page.click('text=Sửa dung mạo'); await page.click('text=Quay lại');
+  // Mẫu nhân vật làm sẵn ẩn phần nặn mặt
+  if (await page.locator('text=Sửa dung mạo').count()) { await page.click('text=Sửa dung mạo'); await page.click('text=Quay lại'); }
   r.check(await page.evaluate(() => document.querySelector('.fate h2')?.textContent === 'Pháp Tu' && document.querySelector('.name input').value === 'Kha Cẩm Thiên'), 'sửa dung mạo rồi quay lại giữ nguyên lựa chọn');
   await page.click('text=Nhập giang hồ'); await state(page, 'playing');
-  const s = await saved(page), live = await page.evaluate(() => ({ skill: __game.player.mods.skill, reg: __game.player.rig.style.regalia, has: __game.player.skills?.has?.('talisman') ?? null }));
-  r.check(s.path === 'phap' && s.name === 'Kha Cẩm Thiên' && s.roots.els.length && s.skills.includes('talisman') && live.skill > 0.2 && live.reg === 3, 'vào game đúng đường tu, có phép tặng', JSON.stringify({ roots: s.roots, live }));
+  const s = await saved(page), live = await page.evaluate(() => ({ skill: __game.player.mods.skill, reg: __game.player.rig.style.regalia, ready: __game.player.rig.style.model.startsWith('ready'), has: __game.player.skills?.has?.('talisman') ?? null }));
+  r.check(s.path === 'phap' && s.name === 'Kha Cẩm Thiên' && s.roots.els.length && s.skills.includes('talisman') && live.skill > 0.2 && (live.reg === 3 || live.ready), 'vào game đúng đường tu, có phép tặng', JSON.stringify({ roots: s.roots, live }));
   await page.reload(); await state(page, 'title');
   r.check((await page.textContent('.menu')).includes('Kha Cẩm Thiên'), 'màn hình chính hiện tên');
   await page.click('text=Đổi Dung Mạo'); await state(page, 'avatar');

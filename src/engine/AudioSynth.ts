@@ -6,6 +6,17 @@ export type Sfx =
   | 'jump' | 'land' | 'pickup' | 'upgrade' | 'breakthrough' | 'ui' | 'danger' | 'roar' | 'death' | 'bow' | 'stealth' | 'execute' | 'guardBreak' | 'drink'
   | 'portal' | 'gong' | 'slam' | 'deny';
 
+/** Tiếng thu thật, giấy phép CC0, nguồn ghi ở assets/sounds/NGUON.md. Chưa tải xong thì dùng tiếng tổng hợp. */
+const FILES = import.meta.glob('../assets/sounds/*.mp3', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
+type Take = { buf: AudioBuffer; from: number };
+/** Tên bộ tiếng, độ to, và phần tiếng tổng hợp giữ lại làm nền. */
+const REAL: Partial<Record<Sfx, { set: string; gain: number; under: number; rate?: number }>> = {
+  slash: { set: 'swing', gain: 0.62, under: 0.35 }, slashHeavy: { set: 'swingbig', gain: 0.8, under: 0.5 },
+  parry: { set: 'clash', gain: 1, under: 0.45 }, block: { set: 'block', gain: 0.75, under: 0.35 },
+  hit: { set: 'hit', gain: 0.8, under: 0.6 }, hitHeavy: { set: 'hitbig', gain: 1, under: 0.7 }, hurt: { set: 'hit', gain: 0.6, under: 0.6, rate: 0.8 },
+  execute: { set: 'swingbig', gain: 0.9, under: 0.8, rate: 0.85 }, guardBreak: { set: 'clash', gain: 0.9, under: 0.7, rate: 0.72 }, slam: { set: 'slam', gain: 0.8, under: 0.8 },
+};
+
 interface Score {
   bpm: number;
   /** Các bậc ngũ cung tính bằng nửa cung so với chủ âm. */
@@ -82,6 +93,39 @@ export class AudioSynth {
     const m = this.mode;
     this.mode = 'silent';
     this.setMode(m);
+    void this.loadReal();
+  }
+  private readonly takes = new Map<string, Take[]>();
+  private loading = false;
+  private lastTake = -1;
+  /** Tải tiếng thật sau màn hình chính, lỗi mạng thì vẫn còn tiếng tổng hợp. */
+  async loadReal(): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || this.loading) return;
+    this.loading = true;
+    await Promise.all(Object.entries(FILES).map(async ([path, url]) => {
+      try {
+        const buf = await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer()), d = buf.getChannelData(0), set = path.slice(path.lastIndexOf('/') + 1).split('_')[0];
+        // MP3 chèn một đoạn lặng ở đầu: bỏ qua để tiếng khớp với hình
+        let i = 0;
+        while (i < d.length && Math.abs(d[i]) < 0.02) i++;
+        this.takes.set(set, [...(this.takes.get(set) ?? []), { buf, from: Math.max(0, i / buf.sampleRate - 0.003) }]);
+      } catch { /* thiếu một tiếng thì dùng tiếng tổng hợp */ }
+    }));
+  }
+  /** Đang có bao nhiêu tiếng thật, để kiểm thử. */
+  get real(): number { return [...this.takes.values()].reduce((n, l) => n + l.length, 0); }
+  private sample(name: Sfx, vol: number): number {
+    const r = REAL[name], list = r && this.takes.get(r.set), ctx = this.ctx;
+    if (!r || !list?.length || !ctx) return vol;
+    let i = Math.floor(Math.random() * list.length);
+    if (i === this.lastTake && list.length > 1) i = (i + 1) % list.length;
+    this.lastTake = i;
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = list[i].buf; src.playbackRate.value = (r.rate ?? 1) * (0.94 + Math.random() * 0.12); g.gain.value = r.gain * vol;
+    src.connect(g).connect(this.sfx);
+    src.start(0, list[i].from);
+    return vol * r.under;
   }
   dispose(): void { window.clearInterval(this.timer); void this.ctx?.close(); this.ctx = null; }
   get running(): boolean { return this.ctx?.state === 'running'; }
@@ -329,6 +373,7 @@ export class AudioSynth {
     const now = ctx.currentTime, gap = name === 'step' ? 0.08 : 0.028;
     if (now - (this.lastPlayed.get(name) ?? -1) < gap) return;
     this.lastPlayed.set(name, now);
+    vol = this.sample(name, vol);
     const t = now + 0.001, out = this.sfx, r = 0.94 + Math.random() * 0.12;
     switch (name) {
       case 'slash': this.burst(t, 0.17, 1500 * r + variant * 350, 1.4, 0.5 * vol, out, 5200 * r, 'bandpass', 0.035); this.tone(t + 0.02, 'sine', 2600 * r, 3500, 0.13, 0.025 * vol, out, 0.03); break;

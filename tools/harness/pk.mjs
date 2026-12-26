@@ -14,7 +14,7 @@ await enter(a); await enter(b);
 if (process.argv[3] === 'tre') for (const p of [a, b]) await g(p, () => { const l = __game.duel.link; let last = 0; for (const k of ['send', 'mail']) { const f = l[k].bind(l); l[k] = (...x) => { const at = Math.max(last, performance.now() + 80 + Math.random() * 70); last = at; setTimeout(() => f(...x), at - performance.now()); }; } });
 const seen = await Promise.all([a, b].map((p) => wait(p, () => [...(__game.duel?.foes.values() ?? [])].some((f) => f.alive))));
 r.check(seen.every(Boolean), 'hai người thấy nhau');
-r.check(await g(a, () => { const f = [...__game.duel.foes.values()][0]; return f.name === 'Mộ Kinh Vũ' && f.rig.style.model.startsWith('hero') && __game.player.maxHp < 400; }), 'đúng tên, dung mạo, cảnh giới ngang nhau');
+r.check(await g(a, () => { const f = [...__game.duel.foes.values()][0]; return f.name === 'Mộ Kinh Vũ' && /^(hero|ready)/.test(f.rig.style.model) && __game.player.maxHp < 400; }), 'đúng tên, dung mạo, cảnh giới ngang nhau');
 const PART = process.argv[2] ?? 'het', fight = PART !== 'mang', net = PART !== 'danh';
 // Đứng đối mặt
 const face = async (d = 1.7) => { await g(a, (d) => { __game.player.place(0, 12, 0); __game.player.revive(); }, d); await g(b, (d) => { const p = __game.player; p.revive(); p.hp = p.maxHp; p.place(0, 12 + d, Math.PI); }, d); await wait(a, (d) => { const f = [...__game.duel.foes.values()][0]; return Math.abs(f.pos.z - 12 - d) < 0.3 && f.alive; }, d); await a.waitForTimeout(250); };
@@ -37,7 +37,7 @@ r.check(await g(a, () => __game.player.posture > 0 || __game.player.brokenT > 0)
 // Từng tuyệt kỹ phải gây sát thương và hiện bên máy kia
 const hurt = {}; for (const k of ['wave', 'dash', 'talisman', 'thunder', 'swords', 'palm']) {
   await face(k === 'dash' ? 2.4 : 4); await g(b, () => { __game.player.invuln = 0; window.__fx = []; const d = __game.duel, f = d.replay.bind(d); d.replay = (x, e) => { window.__fx.push(e[2]); f(x, e); }; });
-  const m0 = (await hp(b)).all; await g(a, (k) => { const p = __game.player; p.skills.add(k); p.mp = p.maxMp; __game.lockTarget = [...__game.duel.foes.values()][0]; for (const q in __game.skills.cooldowns) __game.skills.cooldowns[q] = 0; __game.input.press(k); }, k);
+  const m0 = (await hp(b)).all; await g(a, (k) => { const p = __game.player; p.skills.add(k); p.mp = p.maxMp; __game.lockTarget = [...__game.duel.foes.values()][0]; for (const q in __game.skills.cooldowns) __game.skills.cooldowns[q] = 0; if (['talisman', 'thunder', 'palm'].includes(k)) { p.carried = [k, null, null, null]; __game.input.press('slot1'); } else __game.input.press(k); }, k);
   await b.waitForTimeout(k === 'swords' ? 700 : 450); if (k === 'swords' || k === 'thunder') await b.screenshot({ path: `${OUT}/pk_${k}.png` });
   await b.waitForTimeout(k === 'swords' ? 2600 : 1700); hurt[k] = [Math.round(m0 - (await hp(b)).all), await g(b, () => { delete __game.duel.replay; return new Set(window.__fx).size; })];
 }
@@ -82,7 +82,7 @@ r.check(await g(b, () => __game.state === 'playing') && await g(a, () => [...__g
 await b.keyboard.press('Escape'); await state(b, 'paused', 5000); await b.click('text=về màn hình chính'); await state(b, 'title', 15000);
 // Đổi dung mạo sau trận: cảnh giới và chiêu thức hành trình phải giữ nguyên
 const core = () => g(b, () => { const s = JSON.parse(localStorage.getItem('than-kiem-luc.save')); return JSON.stringify([s.realm, s.stones, s.upgrades, s.skills, s.talents, s.area]); }), c0 = await core();
-await b.click('.menu >> text=Đổi Dung Mạo'); await state(b, 'avatar'); await b.click('button:visible:text-is("Lưu dung mạo")'); await state(b, 'title', 15000); r.check(await core() === c0, 'đổi dung mạo sau trận không mất tu vi');
+await b.click('.menu >> text=Đổi Dung Mạo'); await state(b, 'avatar'); await b.click('button:visible:text-is("Lưu dung mạo")'); await state(b, 'title', 15000); const [x0, x1] = [c0, await core()].map(JSON.parse); r.check(JSON.stringify([...x0.slice(0, 3), ...x0.slice(4)]) === JSON.stringify([...x1.slice(0, 3), ...x1.slice(4)]) && x0[3].every((k) => x1[3].includes(k)), 'đổi dung mạo sau trận không mất tu vi', `${c0} ${JSON.stringify(x1)}`);
 }
 // (so bản lưu)
 const s1 = await Promise.all([a, b].map((p) => g(p, () => { window.dispatchEvent(new Event('beforeunload')); return localStorage.getItem('than-kiem-luc.save'); })));

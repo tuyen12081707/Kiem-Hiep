@@ -1,17 +1,22 @@
 import { TOUCH } from './device';
-import { REALMS, SKILLS, SKILL_IDS, UPGRADES, UPGRADE_IDS } from '../core/balance';
+import { CARRY, carryList, type Loadout, REALMS, SKILL_IDS, UPGRADES, UPGRADE_IDS } from '../core/balance';
 import { newBuild, parseBuild, type Build } from '../core/build';
+import { fits, gifted, newHoldings, parseHoldings, type Holdings } from '../core/hero';
 import { defaultAvatar, parseAvatar, type Avatar } from '../entities/Avatar';
 import type { AreaId, SkillId, UpgradeId } from '../core/types';
 
-export interface Settings { master: number; music: number; sfx: number; sensitivity: number; quality: 'low' | 'medium' | 'high'; /** Người chơi đã tự chọn mức đồ họa. */ picked?: boolean }
-export interface Progress extends Build {
+/** Giới hạn kéo camera gần và xa. */
+export const REACH = [0.5, 1.7] as const;
+export interface Settings { master: number; music: number; sfx: number; sensitivity: number; /** Camera gần hay xa, 1 là mặc định. */ reach: number; quality: 'low' | 'medium' | 'high'; /** Người chơi đã tự chọn mức đồ họa. */ picked?: boolean }
+export interface Progress extends Build, Holdings {
   version: 1;
   area: AreaId;
   stones: number;
   realm: number;
   upgrades: Record<UpgradeId, number>;
   skills: SkillId[];
+  /** Chiêu trong bốn ô, phím 1 đến 4. */
+  carried: Loadout;
   /** id các trận đã dọn sạch, ví dụ "bamboo:0". */
   cleared: string[];
   finished: boolean;
@@ -21,6 +26,8 @@ export interface Progress extends Build {
   playTime: number;
   /** Số lần đã phá đảo rồi hành tẩu lại. Bản lưu cũ không có thì là 0. */
   cycle: number;
+  /** Tầng cao nhất đã vượt ở Vạn Ma Tháp. Bản lưu cũ không có thì là 0. */
+  tower: number;
   /** Diện mạo người chơi. Bản lưu cũ không có thì dùng mặc định. */
   avatar: Avatar;
 }
@@ -30,11 +37,11 @@ const SAVE_KEY = 'than-kiem-luc.save';
 const SETTINGS_KEY = 'than-kiem-luc.settings';
 const AREAS: AreaId[] = ['bamboo', 'temple', 'huashan'];
 
-export const defaultSettings = (): Settings => ({ master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, quality: TOUCH ? 'medium' : 'high' });
+export const defaultSettings = (): Settings => ({ master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, reach: 1, quality: TOUCH ? 'medium' : 'high' });
 export const newProgress = (): Progress => ({
   version: 1, area: 'bamboo', stones: 0, realm: 0,
   upgrades: { congLuc: 0, noiLuc: 0, hoiKhi: 0, thePhach: 0 },
-  skills: ['combo'], cleared: [], finished: false, kills: 0, parries: 0, deaths: 0, playTime: 0, cycle: 0, avatar: defaultAvatar(), ...newBuild(),
+  skills: ['combo'], carried: [null, null, null, null], cleared: [], finished: false, kills: 0, parries: 0, deaths: 0, playTime: 0, cycle: 0, tower: 0, avatar: defaultAvatar(), ...newBuild(), ...newHoldings(),
 });
 
 const int = (v: unknown, lo: number, hi: number): number | null =>
@@ -55,8 +62,6 @@ export function parseProgress(raw: string | null): Progress | null {
     const ups = (d.upgrades ?? {}) as Record<string, unknown>;
     for (const id of UPGRADE_IDS) p.upgrades[id] = int(ups[id], 0, UPGRADES[id].max) ?? 0;
     if (Array.isArray(d.skills)) p.skills = SKILL_IDS.filter((s) => s === 'combo' || (d.skills as unknown[]).includes(s));
-    // Thần thông tặng kèm cảnh giới: bản lưu cũ đã đủ cảnh giới thì có luôn
-    for (const s of SKILL_IDS) if (SKILLS[s].cost === 0 && SKILLS[s].realm <= p.realm && !p.skills.includes(s)) p.skills.push(s);
     if (Array.isArray(d.cleared)) p.cleared = d.cleared.filter((c): c is string => typeof c === 'string');
     p.finished = d.finished === true;
     p.kills = int(d.kills, 0, 1e9) ?? 0;
@@ -64,8 +69,14 @@ export function parseProgress(raw: string | null): Progress | null {
     p.deaths = int(d.deaths, 0, 1e9) ?? 0;
     p.playTime = typeof d.playTime === 'number' && Number.isFinite(d.playTime) ? Math.max(0, d.playTime) : 0;
     p.cycle = int(d.cycle, 0, 99) ?? 0;
+    p.tower = int(d.tower, 0, 9999) ?? 0;
     p.avatar = parseAvatar(d.avatar);
     Object.assign(p, parseBuild(d, p.realm));
+    Object.assign(p, parseHoldings(d, p.realm, p.seed));
+    // Chiêu tặng kèm cảnh giới và đường tu: bản lưu cũ đã đủ điều kiện thì có luôn, tay còn trống thì mang theo
+    const gifts = SKILL_IDS.filter((s) => gifted(p, s) && !p.skills.includes(s));
+    p.skills.push(...gifts);
+    p.carried = carryList(p.skills.filter((s) => fits(p, s)), Array.isArray(d.carried) ? [...(d.carried as unknown[]), ...Array(Math.max(0, CARRY - d.carried.length)).fill(null), ...gifts] : undefined);
     return p;
   } catch {
     return null;
@@ -88,6 +99,7 @@ export class SaveStore {
         const v = d[k];
         if (typeof v === 'number' && v >= 0 && v <= 1) s[k] = v;
       }
+      if (typeof d.reach === 'number' && d.reach >= REACH[0] && d.reach <= REACH[1]) s.reach = d.reach;
       if (typeof d.sensitivity === 'number' && d.sensitivity >= 0.2 && d.sensitivity <= 3) s.sensitivity = d.sensitivity;
       if (d.picked === true) s.picked = true;
       // Bản cũ luôn ghi sẵn mức Cao dù chưa ai chọn, nên trên điện thoại chỉ tin khi người chơi đã tự chọn

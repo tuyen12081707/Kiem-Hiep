@@ -1,9 +1,15 @@
 import { TOUCH } from '../engine/device';
-import { cleanName, ODD_ROOTS, PATHS, PATH_IDS, RADAR, buildMods, radar, randomName, rollRoots, ROOT_BONUS, rootName, type PathId, type Roots } from '../core/build';
+import { cleanName, ODD_ROOTS, PATHS, PATH_IDS, buildMods, randomName, rollRoots, ROOT_BONUS, rootName, type PathId, type Roots } from '../core/build';
 import { ELEMENT_INFO } from '../core/balance';
+import { radarSvg } from './radar';
 import { PATH_ICONS, TOUCH_ICONS } from './icons';
-import { BEARDS, BROWS, defaultAvatar, FACE_LABELS, HAIR_NAMES, HAIR_STYLES, MARKS, OUTFITS, PALETTES, PRESETS, randomAvatar, REGALIA_NAMES, type Avatar } from '../entities/Avatar';
+import { BEARDS, BROWS, defaultAvatar, FACE_LABELS, HAIR_NAMES, HAIR_STYLES, MARKS, FREE_OUTFITS, OUTFITS, PALETTES, PRESETS, randomAvatar, REGALIA_NAMES, type Avatar } from '../entities/Avatar';
+import { LOOKS, robeLook, type LookId } from '../core/rank';
 
+import { ARMS } from '../core/arms';
+import { HEROES, heroOf } from '../core/heroes';
+import { READY_MADE } from '../entities/rigStyles';
+import { portrait } from './portraits';
 import { FaceError, readPortrait, type Portrait } from './faceImport';
 
 /** Lựa chọn đường tu. null nghĩa là chỉ sửa dung mạo. */
@@ -27,6 +33,7 @@ const copy = (a: Avatar): Avatar => ({ ...a, face: { ...a.face } });
 /** Màn "Dung Mạo": tạo khuôn mặt, tóc, y phục. Chỉ hiển thị và báo thay đổi, việc dựng hình do Game lo. */
 export class AvatarPanel {
   readonly root = h('section', 'screen avatar hidden');
+  /** Ngoại trang đã mở, Game đặt trước khi mở màn này. */ looks: readonly LookId[] = [];
   private avatar: Avatar = defaultAvatar();
   /** Nhớ diện mạo từng giới tính để đổi qua lại không mất công chỉnh. */
   private readonly memory: Partial<Record<'m' | 'f', Avatar>> = {};
@@ -50,10 +57,16 @@ export class AvatarPanel {
     this.root.addEventListener('pointermove', (e) => { if (drag !== null) { this.cb.view({ yaw: (e.clientX - drag) * 0.009 }); drag = e.clientX; } });
     for (const k of ['pointerup', 'pointercancel'] as const) this.root.addEventListener(k, () => { drag = null; });
   }
+  /** Vừa mở màn: cuộn tới người đang chọn, sau đó giữ chỗ người chơi đã cuộn. */
+  private opened = false;
   open(a: Avatar, doneLabel: string, choose: boolean, fresh: boolean): void {
+    this.opened = true;
     this.avatar = copy(a);
-    this.choosing = choose;
-    this.setup = choose ? { path: 'kiem', roots: rollRoots(Math.random), name: randomName(a.sex) } : null;
+    // Người mới được gợi ý ngẫu nhiên một nhân vật, để ai không đổi cũng không giống nhau
+    if (READY_MADE && fresh) this.takeHero(Math.floor(Math.random() * HEROES.length));
+    // Mẫu làm sẵn: chọn nhân vật trước, chọn đường tu sau
+    this.choosing = choose && !READY_MADE;
+    this.setup = choose ? { path: 'kiem', roots: rollRoots(Math.random), name: randomName(this.avatar.sex) } : null;
     // Người chơi cũ lần đầu chọn đường tu: giữ y phục đang mặc cho tới khi tự bấm chọn
     if (fresh) this.wear('kiem');
     this.dropPhoto();
@@ -63,7 +76,7 @@ export class AvatarPanel {
     this.root.classList.remove('hidden');
     this.render();
     this.preview(false);
-    this.cb.view({ close: !choose, hero: choose });
+    this.cb.view({ close: !choose && !READY_MADE, hero: this.choosing });
   }
   close(): void { this.root.classList.add('hidden'); this.dropPhoto(); }
   private dropPhoto(): void { this.ticket++; this.photo = null; this.note = ''; this.busy = false; }
@@ -114,6 +127,14 @@ export class AvatarPanel {
     g.append(h('h3', '', title), row);
     return g;
   }
+  /** Y phục thành tích chưa mở thì hiện cách mở thay vì cho mặc. */
+  private robes(at: number): HTMLElement {
+    const g = this.choices('Y phục', OUTFITS.map((o, i) => (READY_MADE && !i ? 'Nguyên bản' : o.name)), at, (i) => { const id = robeLook(i); if (id && !this.looks.includes(id)) { tip.textContent = `${LOOKS[id].name}: ${LOOKS[id].how.toLowerCase()}, xem ở Tranh Hạng.`; return; } this.set({ outfit: i }); }), tip = h('p', 'tip');
+    tip.setAttribute('role', 'status');
+    g.querySelectorAll('button').forEach((b, i) => { const id = i >= FREE_OUTFITS ? robeLook(i) : null; if (id && !this.looks.includes(id)) { b.classList.add('shut'); b.setAttribute('aria-label', `${OUTFITS[i].name}, chưa mở`); } });
+    g.append(tip);
+    return g;
+  }
   private swatches(title: string, colors: readonly number[], at: number, pick: (i: number) => void): HTMLElement {
     const g = h('div', 'field'), row = h('div', 'swatches');
     colors.forEach((c, i) => {
@@ -125,17 +146,32 @@ export class AvatarPanel {
     g.append(h('h3', '', title), row);
     return g;
   }
-  private wear(p: PathId): void { Object.assign(this.avatar, { outfit: PATHS[p].outfit, regalia: PATHS[p].regalia, hat: false, cape: true }); }
+  private takeHero(i: number): void { Object.assign(this.avatar, { hero: i, sex: HEROES[i].sex, outfit: 0 }); }
+  private wear(p: PathId): void { if (READY_MADE) { this.avatar.regalia = PATHS[p].regalia; return; } Object.assign(this.avatar, { outfit: PATHS[p].outfit, regalia: PATHS[p].regalia, hat: false, cape: true }); }
   private pickSex(sex: 'm' | 'f'): void {
     const a = this.avatar;
     if (sex === a.sex) return;
     this.memory[a.sex] = copy(a);
     const seen = this.memory[sex];
-    this.avatar = { ...(seen ?? defaultAvatar(sex)), outfit: a.outfit, hat: a.hat, cape: a.cape, regalia: a.regalia };
+    this.avatar = { ...(seen ?? defaultAvatar(sex)), hero: heroOf(sex), outfit: a.outfit, hat: a.hat, cape: a.cape, regalia: a.regalia };
     if (!seen) this.photo?.apply(this.avatar);
     this.set({});
   }
-  private toLook(): void { this.choosing = false; this.preview(false); this.cb.view({ close: true, hero: false }); this.render(); }
+  /** Lưới chân dung các nhân vật. */
+  private cast(at: number): HTMLElement {
+    const grid = h('div', 'cast');
+    HEROES.forEach((x, i) => {
+      const b = this.button('', () => { if (i !== this.avatar.hero) { this.takeHero(i); if (this.setup) this.setup.name = randomName(x.sex); this.set({}); } }, 'face', i === at), p = h('img');
+      p.src = portrait(i); p.alt = ''; p.draggable = false; b.append(p); b.setAttribute('aria-label', `${x.name}, ${x.title}`); b.title = x.name; b.dataset.hero = x.id; grid.append(b);
+    });
+    return grid;
+  }
+  private bio(d: (typeof HEROES)[number]): HTMLElement {
+    const bio = h('div', 'bio'); bio.setAttribute('role', 'status'); bio.append(h('b', '', d.name), h('small', '', d.title), h('p', '', d.line));
+    const arms = ARMS[d.arms], p = h('p', 'arms'); p.append(h('i', '', arms.name), ` ${arms.desc}`); bio.append(p);
+    return bio;
+  }
+  private toLook(): void { this.choosing = false; this.preview(false); this.cb.view({ close: !READY_MADE, hero: false }); this.render(); }
   private toPaths(): void { this.choosing = true; this.tab = 0; this.preview(false); this.cb.view({ close: false, hero: true }); this.render(); }
   private finish(): void { this.cb.done(copy(this.avatar), this.setup && { ...this.setup, name: cleanName(this.setup.name) || randomName(this.avatar.sex) }); }
   private renderPaths(s: Setup): void {
@@ -147,13 +183,15 @@ export class AvatarPanel {
       b.append(i, t); left.append(b);
     });
     const sex = h('div', 'chips');
-    (['m', 'f'] as const).forEach((x) => sex.append(this.button(x === 'm' ? 'Nam' : 'Nữ', () => this.pickSex(x), '', x === this.avatar.sex)));
-    sex.append(this.button('Sửa dung mạo', () => this.toLook(), 'look'));
+    if (READY_MADE) {
+      const b = this.button('', () => this.toLook(), 'look who'), i = h('img'), t = h('span'); i.src = portrait(this.avatar.hero); i.alt = '';
+      t.append(h('b', '', HEROES[this.avatar.hero].name), h('small', '', 'Đổi nhân vật')); b.append(i, t); sex.append(b);
+    } else {
+      (['m', 'f'] as const).forEach((x) => sex.append(this.button(x === 'm' ? 'Nam' : 'Nữ', () => this.pickSex(x), '', x === this.avatar.sex)));
+      sex.append(this.button('Sửa dung mạo', () => this.toLook(), 'look'));
+    }
     left.append(sex);
-    // Biểu đồ sáu trục vẽ từ chỉ số thật của đường tu và linh căn
-    const at = (k: number, r: number): string => { const a = (k / 6) * Math.PI * 2 - Math.PI / 2; return `${(110 + Math.cos(a) * r).toFixed(1)},${(84 + Math.sin(a) * r).toFixed(1)}`; };
-    const chart = h('div', 'radar'), v = radar(mods), hexagon = (r: number): string => [0, 1, 2, 3, 4, 5].map((k) => at(k, r)).join(' ');
-    chart.innerHTML = `<svg viewBox="0 0 220 168" role="img" aria-label="${RADAR.map((n, i) => `${n} ${Math.round(v[i] * 100)}`).join(', ')}"><polygon class="web" points="${hexagon(56)}"/><polygon class="web" points="${hexagon(37)}"/><polygon class="web" points="${hexagon(18)}"/><polygon class="area" points="${v.map((x, k) => at(k, x * 56)).join(' ')}"/>${RADAR.map((n, k) => { const [x, y] = at(k, 71).split(','); return `<text x="${x}" y="${Number(y) + 4}">${n}</text>`; }).join('')}</svg>`;
+    const chart = h('div', 'radar'); chart.innerHTML = radarSvg(mods);
     const title = h('div', 'title-seal'); title.append(h('h2', '', p.name), h('em', '', p.seal));
     const roots = h('div', 'roots'), dots = h('div', 'dots');
     for (const e of s.roots.els) { const d = h('span', '', ELEMENT_INFO[e].name); d.style.setProperty('--c', ELEMENT_INFO[e].css); dots.append(d); }
@@ -171,13 +209,16 @@ export class AvatarPanel {
     field.append(h('label', '', 'Đặt tên'), input, dice);
     foot.append(field);
     this.root.dataset.tab = 'path';
-    this.root.replaceChildren(this.button('Quay lại', () => this.cb.cancel(), 'back'), left, right, foot, this.button(this.doneLabel, () => this.finish(), 'btn go begin'));
+    this.root.replaceChildren(this.button('Quay lại', () => (READY_MADE ? this.toLook() : this.cb.cancel()), 'back'), left, right, foot, this.button(this.doneLabel, () => this.finish(), 'btn go begin'));
   }
   private render(): void {
     this.root.classList.toggle('choose', this.choosing);
     if (this.choosing && this.setup) { this.renderPaths(this.setup); return; }
     const a = this.avatar, body = h('div', 'body'), panel = h('div', 'panel dungmao');
-    if (this.tab === 0) {
+    if (READY_MADE) {
+      body.append(this.cast(a.hero), HEROES[a.hero].dyes ? this.robes(a.outfit) : h('p', 'keep', 'Nhân vật này giữ y phục riêng, không nhuộm màu được.'), this.choices('Pháp y', REGALIA_NAMES, a.regalia, (i) => this.set({ regalia: i })));
+    }
+    else if (this.tab === 0) {
       body.append(this.photoField());
       body.append(this.choices('Mẫu có sẵn', PRESETS.map((p) => p.name), PRESETS.findIndex((p) => JSON.stringify(p.avatar) === JSON.stringify(a)), (i) => { this.avatar = copy(PRESETS[i].avatar); this.set({}); }));
       body.append(this.choices('Hiệp khách', ['Nam', 'Nữ'], a.sex === 'm' ? 0 : 1, (i) => {
@@ -203,19 +244,21 @@ export class AvatarPanel {
     } else {
       body.append(
         this.choices('Kiểu tóc', HAIR_STYLES.map((k) => HAIR_NAMES[k]), HAIR_STYLES.indexOf(a.hair), (i) => this.set({ hair: HAIR_STYLES[i] })), this.swatches('Màu tóc', PALETTES.hair, a.hairColor, (i) => this.set({ hairColor: i })),
-        this.choices('Y phục', OUTFITS.map((o) => o.name), a.outfit, (i) => this.set({ outfit: i })),
+        this.robes(a.outfit),
         this.choices('Pháp y', REGALIA_NAMES, a.regalia, (i) => this.set({ regalia: i })),
         this.choices('Nón lá', ['Không', 'Đội'], a.hat ? 1 : 0, (i) => this.set({ hat: i === 1 })), this.choices('Kính', ['Không', 'Đeo'], a.glasses ? 1 : 0, (i) => this.set({ glasses: i === 1 })), this.choices('Áo choàng', ['Không', 'Khoác'], a.cape ? 1 : 0, (i) => this.set({ cape: i === 1 })));
     }
     const tabs = h('div', 'tabs');
     ['Khuôn mặt', 'Trang điểm', 'Tóc và y phục'].forEach((n, i) => tabs.append(this.button(n, () => { this.tab = i; this.render(); this.cb.view({ close: i < 2 }); if (a.hat) this.preview(false); }, '', i === this.tab)));
-    const foot = h('footer');
-    foot.append(this.button('Ngẫu nhiên', () => { this.avatar = { ...randomAvatar(a.sex), regalia: a.regalia, outfit: a.outfit }; this.set({}); }, 'btn'), this.button('Mặc định', () => { this.avatar = { ...defaultAvatar(a.sex), regalia: a.regalia, outfit: a.outfit, hat: false }; this.set({}); }, 'btn'),
-      this.button('Quay lại', () => (this.setup ? this.toPaths() : this.cb.cancel()), 'btn'), this.button(this.doneLabel, () => this.finish(), 'btn go'));
-    panel.append(h('h2', '', 'Dung Mạo'), tabs, body, foot);
+    const foot = h('footer', READY_MADE ? 'two' : '');
+    if (!READY_MADE) foot.append(this.button('Ngẫu nhiên', () => { this.avatar = { ...randomAvatar(a.sex), regalia: a.regalia, outfit: a.outfit }; this.set({}); }, 'btn'), this.button('Mặc định', () => { this.avatar = { ...defaultAvatar(a.sex), regalia: a.regalia, outfit: a.outfit, hat: false }; this.set({}); }, 'btn'));
+    foot.append(this.button('Quay lại', () => (this.setup && !READY_MADE ? this.toPaths() : this.cb.cancel()), 'btn'), READY_MADE && this.setup ? this.button('Chọn đường tu', () => this.toPaths(), 'btn go') : this.button(this.doneLabel, () => this.finish(), 'btn go'));
+    panel.append(h('h2', '', READY_MADE ? 'Chọn Nhân Vật' : 'Dung Mạo'), READY_MADE ? this.bio(HEROES[a.hero]) : tabs, body, foot);
     const scroll = this.root.querySelector('.body')?.scrollTop ?? 0, same = this.root.dataset.tab === String(this.tab);
     this.root.dataset.tab = String(this.tab);
     this.root.replaceChildren(panel, h('p', 'tip', TOUCH ? 'Vuốt trên nhân vật để xoay' : 'Kéo chuột trên nhân vật để xoay'));
-    if (same) body.scrollTop = scroll;
+    if (same && !this.opened) body.scrollTop = scroll;
+    else { const at = body.querySelector('.face[aria-pressed=true]'); if (at) body.scrollTop = at.getBoundingClientRect().top - body.getBoundingClientRect().top - 30; }
+    this.opened = false;
   }
 }

@@ -6,16 +6,18 @@ export const OUT = process.env.HARNESS_OUT ?? 'artifacts/harness';
 export const BASE = process.env.HARNESS_URL ?? 'http://localhost:5199/';
 mkdirSync(OUT, { recursive: true });
 
-export async function open({ path = '', width = 1280, height = 720, save = null, init = null, dpr = 1, touch = false, safari = false, settings = null } = {}) {
+export async function open({ path = '', width = 1280, height = 720, save = null, init = null, dpr = 1, touch = false, safari = false, settings = null, online = false } = {}) {
   const args = ['--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
   if (process.platform === 'darwin') args.push('--use-angle=metal');
   const browser = safari ? await webkit.launch() : await chromium.launch({ channel: 'chromium', headless: true, args });
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: dpr, hasTouch: touch, isMobile: touch }), logs = [];
   // .lp là trang kết nối dự phòng của Firebase, tự kêu về 'unload' khi mạng vừa đứt
-  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/favicon|firebasedatabase\.app\/\.lp\?dframe/.test(m.location().url ?? '')) logs.push(`${m.type()}: ${m.text().slice(0, 600)}`); });
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/favicon|\/\.lp\?dframe/.test(m.location().url ?? '')) logs.push(`${m.type()}: ${m.text().slice(0, 600)}`); });
   page.on('pageerror', (e) => logs.push(`pageerror: ${e.stack}`));
   if (save) await page.addInitScript((s) => { if (!sessionStorage.seeded) { sessionStorage.seeded = '1'; localStorage.setItem('than-kiem-luc.save', s); } }, typeof save === 'string' ? save : JSON.stringify(save));
   if (settings) await page.addInitScript((s) => { if (!sessionStorage.set) { sessionStorage.set = '1'; localStorage.setItem('than-kiem-luc.settings', s); } }, JSON.stringify(settings));
+  // Bài thử sửa thẳng số liệu nhân vật nên chơi ngoại tuyến, trừ khi cần thử sổ trên máy chủ
+  if (!online) await page.addInitScript(() => localStorage.setItem('than-kiem-luc.mot-minh', '1'));
   if (init) await page.addInitScript(init);
   await page.goto(BASE + path);
   return { browser, page, logs };

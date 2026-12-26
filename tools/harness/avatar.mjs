@@ -3,6 +3,34 @@ import { open, OUT, report, SAVE, state } from './browser.mjs';
 
 const r = report('dung mạo');
 const saved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('than-kiem-luc.save'))?.avatar);
+/** Mẫu làm sẵn không có thanh trượt: chỉ chọn nam nữ, lưu, tải lại, Tiếp Tục. */
+const readyMade = async () => {
+  const { browser, page, logs } = await open({ width: 1440, height: 810 });
+  await state(page, 'title'); await page.click('text=Bắt Đầu Hành Tẩu'); await state(page, 'avatar'); await page.waitForTimeout(700);
+  await page.screenshot({ path: `${OUT}/avatar_nam.png` });
+  r.check(await page.locator('text=Sửa dung mạo').count() === 0, 'ẩn phần nặn mặt không còn tác dụng');
+  // Mỗi người chọn một nhân vật: mọi người phải khác nhau thật, mẫu tải lẻ phải về kịp
+  const rig = () => page.evaluate(() => { const s = __game.player.rig.style; return JSON.stringify([s.model, s.dye, s.tint, s.trinkets, s.weapon, s.palette]); }), ids = await page.evaluate(() => [...document.querySelectorAll('.face')].map((b) => b.dataset.hero)), seen = new Set(), names = new Set();
+  for (const id of ids) { await page.click(`[data-hero=${id}]`); await page.waitForFunction(async (id) => { const { HERO_LOOKS } = await import('/src/entities/rigStyles.ts'), s = __game.player.rig.style, l = HERO_LOOKS[id]; return s.model === l.model && s.palette.trim === l.accent; }, id, { timeout: 9000 }).catch(() => {}); await page.waitForTimeout(60); seen.add(await rig()); names.add(await page.textContent('.bio b')); }
+  r.check(ids.length >= 30 && seen.size === ids.length && names.size === ids.length, `${ids.length} nhân vật có hình và tên khác nhau`, `${seen.size} hình`);
+  r.check(await page.evaluate(() => [...document.querySelectorAll('.face img')].every((i) => i.complete && i.naturalWidth > 100)), 'đủ ảnh chân dung');
+  await page.click('[data-hero=chien]'); r.check(await page.locator('.chips >> text=Hồng Mai').count() === 0 && await page.locator('.keep').count() === 1, 'nhân vật có y phục riêng thì không hiện phần nhuộm');
+  await page.click('[data-hero=tuyet]'); await page.waitForTimeout(600); await page.screenshot({ path: `${OUT}/avatar_nu.png` });
+  await page.click('.chips >> text=Hồng Mai'); await page.waitForTimeout(500); await page.screenshot({ path: `${OUT}/avatar_yphuc.png` });
+  await page.click('text=Chọn đường tu'); await page.waitForTimeout(400);
+  const looks = []; for (const n of ['Kiếm Tu', 'Thể Tu', 'Pháp Tu', 'Linh Tu']) { await page.click(`.path >> text=${n}`); await page.waitForTimeout(350); looks.push(await page.evaluate(() => __game.player.rig.style.attire)); await page.screenshot({ path: `${OUT}/avatar_duong${looks.length}.png` }); }
+  r.check(new Set(looks).size === 4, 'bốn đường tu mặc bốn bộ khác nhau', looks.join(' '));
+  await page.click('.paths .who'); await page.waitForTimeout(300); r.check(await page.evaluate(() => document.querySelector('.face[aria-pressed=true]').dataset.hero === 'tuyet'), 'quay lại đổi nhân vật vẫn giữ lựa chọn');
+  await page.click('.chips >> text=Vân Kiếm'); await page.click('text=Chọn đường tu'); await page.waitForTimeout(300);
+  await page.click('text=Nhập giang hồ'); await state(page, 'playing');
+  await page.reload(); await state(page, 'title'); await page.click('text=Tiếp Tục'); await state(page, 'playing'); await page.waitForTimeout(800);
+  const st = await page.evaluate(() => [__game.player.rig.style.attire, __game.player.rig.style.dye?.trim]), av = await saved(page);
+  r.check(av?.outfit === 3 && av?.regalia === 1 && st[0] === 1 && st[1] > 0, 'y phục tự chọn được lưu và mặc lại', JSON.stringify([av?.outfit, av?.regalia, st]));
+  const m = await page.evaluate(() => [__game.player.rig.style.model, __game.player.rig.style.trinkets?.join()]), a = await saved(page);
+  r.check(a?.sex === 'f' && a.hero === ids.indexOf('tuyet') && m[0] === 'ready_f' && m[1] === 'bloom,wings', 'tải lại vẫn đúng nhân vật', m.join(' '));
+  await page.screenshot({ path: `${OUT}/avatar_tieptuc.png` }); await browser.close(); return logs;
+};
+const READY = await (async () => { const { browser, page } = await open(); const v = await page.evaluate(async () => (await import('/src/entities/rigStyles.ts')).READY_MADE); await browser.close(); return v; })();
 const main = async () => {
   const { browser, page, logs } = await open({ width: 1440, height: 810 });
   await state(page, 'title');
@@ -45,7 +73,7 @@ const old = async (label, save) => {
   await page.click('text=Tiếp Tục');
   await state(page, 'playing');
   const s = await page.evaluate(() => ({ stones: __game.player.stones, model: __game.player.rig.style.model }));
-  r.check(s.stones === 50 && s.model.startsWith('hero'), label, JSON.stringify(s));
+  r.check(s.stones === 50 && /^(hero|ready)/.test(s.model), label, JSON.stringify(s));
   if (label.includes('cũ')) {
     // Sửa dung mạo của bản lưu có sẵn không được đụng vào tiến trình
     await page.reload(); await state(page, 'title');
@@ -58,9 +86,10 @@ const old = async (label, save) => {
       r.check(k.stones === 50 && k.skills.length === SAVE.skills.length, `rời trang ở màn "${b}" không mất bản lưu`);
       if (b.startsWith('Bắt')) { await page.click('text=Quay lại'); await state(page, 'title'); }
     }
-    await page.click('.chips >> text=Nữ'); await page.click('text=Lưu dung mạo'); await state(page, 'title');
+    await page.click(READY ? '[data-hero=ho]' : '.chips >> text=Nữ'); if (await page.locator('text=Chọn đường tu').count()) await page.click('text=Chọn đường tu'); await page.click('text=Lưu dung mạo'); await state(page, 'title');
     const d = await page.evaluate(() => JSON.parse(localStorage.getItem('than-kiem-luc.save')));
-    r.check(d.avatar.sex === 'f' && d.stones === 50 && d.realm === 1 && d.skills.length === SAVE.skills.length, 'đổi dung mạo giữ nguyên tiến trình');
+    r.check(d.avatar.sex === 'f' && d.stones === 50 && d.realm === 1 && SAVE.skills.every((k) => d.skills.includes(k)), 'đổi dung mạo giữ nguyên tiến trình');
+    if (READY) { await browser.close(); return logs; }
     await page.click('text=Đổi Dung Mạo'); await state(page, 'avatar');
     await page.click('text=Hắc Mi thiếu hiệp'); await page.waitForTimeout(500); await page.screenshot({ path: `${OUT}/avatar_mau0.png` });
     await page.click('text=Lưu dung mạo'); await state(page, 'title');
@@ -70,5 +99,5 @@ const old = async (label, save) => {
   await browser.close();
   return logs;
 };
-const logs = await Promise.all([main(), old('bản lưu cũ chưa có dung mạo vẫn mở', SAVE), old('dung mạo hỏng thì về mặc định', { ...SAVE, avatar: { sex: 7, face: 'x', hair: null, outfit: 1e9 } })]);
+const logs = await Promise.all([READY ? readyMade() : main(), old('bản lưu cũ chưa có dung mạo vẫn mở', SAVE), old('dung mạo hỏng thì về mặc định', { ...SAVE, avatar: { sex: 7, face: 'x', hair: null, outfit: 1e9 } })]);
 r.end(logs.flat());

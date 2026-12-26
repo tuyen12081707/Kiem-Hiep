@@ -2,16 +2,17 @@ import { goFullscreen, TOUCH } from './device';
 import { browserStore, SaveStore, type Progress, type Settings } from './SaveStore';
 
 export type Action =
-  | 'attack' | 'guard' | 'wave' | 'dash' | 'swords' | 'jump' | 'dodge' | 'lock' | 'interact' | 'potion' | 'meditate' | 'talisman' | 'thunder' | 'array' | 'fly' | 'dharma' | 'palm' | 'domain' | 'cultivate' | 'pause' | 'cheat'
-  | 'el1' | 'el2' | 'el3' | 'el4' | 'el5' | 'targetNext';
+  | 'attack' | 'guard' | 'wave' | 'dash' | 'swords' | 'jump' | 'dodge' | 'lock' | 'interact' | 'potion' | 'meditate' | 'fly' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'element' | 'auto' | 'relic1' | 'relic2' | 'map' | 'cultivate' | 'pause' | 'cheat' | 'chat' | 'targetNext';
+/** Bốn ô chiêu, phím 1 đến 4. */
+export const SLOTS = ['slot1', 'slot2', 'slot3', 'slot4'] as const;
 type Held = 'forward' | 'back' | 'left' | 'right' | 'guard' | 'sprint' | 'up';
 
 /** Dùng event.code (vị trí phím) nên bộ gõ Telex/Unikey hay bố cục phím khác không làm hỏng điều khiển. */
 const PRESS: Record<string, Action> = {
   KeyQ: 'wave', KeyE: 'dash', KeyR: 'swords', Space: 'jump', ShiftLeft: 'dodge', ShiftRight: 'dodge', Tab: 'lock',
-  KeyF: 'interact', KeyG: 'potion', KeyT: 'meditate', KeyC: 'cultivate', Escape: 'pause', KeyP: 'pause', KeyK: 'cheat', KeyV: 'guard', KeyJ: 'attack', Backquote: 'targetNext',
-  KeyX: 'talisman', KeyZ: 'thunder', KeyB: 'array', KeyH: 'fly', KeyN: 'dharma', KeyY: 'palm', KeyU: 'domain',
-  Digit1: 'el1', Digit2: 'el2', Digit3: 'el3', Digit4: 'el4', Digit5: 'el5',
+  KeyF: 'interact', KeyG: 'element', KeyT: 'meditate', KeyC: 'cultivate', Escape: 'pause', KeyP: 'pause', KeyK: 'cheat', Enter: 'chat', KeyV: 'guard', KeyJ: 'attack', Backquote: 'targetNext',
+  KeyH: 'fly', KeyZ: 'auto', KeyI: 'relic1', KeyM: 'map',
+  Digit1: 'slot1', Digit2: 'slot2', Digit3: 'slot3', Digit4: 'slot4', Digit5: 'potion', Digit6: 'relic1', Digit7: 'relic2',
 };
 const HOLD: Record<string, Held> = {
   KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
@@ -30,6 +31,8 @@ export class InputManager {
   /** Cần gạt ảo: hướng đơn vị, hoặc 0. */
   private readonly stick = { f: 0, r: 0, sprint: false };
   private readonly touch = { guard: false, up: false, attack: false };
+  /** Tay lái tự động: hướng theo camera và các nút đang giữ. Tay người chơi luôn được ưu tiên. */
+  readonly pilot = { f: 0, r: 0, sprint: false, guard: false };
   /** Đòn đánh đang chờ là do giữ nút sinh ra, không phải do bấm. */
   private fed = false;
   private lookX = 0;
@@ -38,8 +41,12 @@ export class InputManager {
   /** true khi game đang nhận điều khiển nhân vật (không ở menu). */
   active = false;
   sensitivity = 1;
+  private zoomed = 0;
+  /** Lăn chuột hoặc chụm hai ngón: dương là lùi xa. */
+  zoomBy(v: number): void { this.zoomed += v; }
+  takeZoom(): number { const v = this.zoomed; this.zoomed = 0; return v; }
   /** Phím giao diện (Esc, C) xử lý ngay cả khi mô phỏng đang dừng. */
-  onUiAction: (a: 'pause' | 'cultivate' | 'cheat') => void = () => {};
+  onUiAction: (a: 'pause' | 'cultivate' | 'cheat' | 'chat' | 'map') => void = () => {};
   /** Người chơi bấm Esc khi đang khóa chuột: trình duyệt nuốt phím, chỉ báo qua pointerlockchange. */
   onLockLost: () => void = () => {};
 
@@ -72,7 +79,7 @@ export class InputManager {
       this.lookY += e.movementY;
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    canvas.addEventListener('wheel', (e) => { if (this.active && Math.abs(e.deltaY) > 20) this.press('targetNext'); }, { passive: true });
+    canvas.addEventListener('wheel', (e) => { if (this.active) this.zoomBy(Math.max(-1, Math.min(1, e.deltaY / 120)) * 0.09); }, { passive: true });
     document.addEventListener('pointerlockchange', () => {
       if (!this.locked && this.wantLock) {
         this.wantLock = false;
@@ -108,7 +115,7 @@ export class InputManager {
     this.held.add(e.code);
     // Hộp mật lệnh lấy tiêu điểm ngay, phải chặn để chữ K không rơi vào ô nhập
     if (a === 'cheat') e.preventDefault();
-    if (a === 'pause' || a === 'cultivate' || a === 'cheat') { this.onUiAction(a); return; }
+    if (a === 'pause' || a === 'cultivate' || a === 'cheat' || a === 'map' || (a === 'chat' && this.active)) { if (a === 'chat') e.preventDefault(); this.onUiAction(a); return; }
     if (a && this.active) this.press(a);
   }
   press(a: Action): void {
@@ -122,7 +129,10 @@ export class InputManager {
   setTouch(h: 'guard' | 'up' | 'attack', on: boolean): void { this.touch[h] = on; if (h === 'attack' && !on) this.dropFed(); }
   addLook(dx: number, dy: number): void { if (this.active) { this.lookX += dx; this.lookY += dy; } }
   /** Hướng di chuyển đang giữ: f tiến/lùi, r phải/trái. */
+  /** Người chơi đang tự cầm lái. */
+  get steering(): boolean { return this.active && !!(this.stick.f || this.stick.r || this.touch.guard || this.mouseGuard || [...this.held].some((c) => HOLD[c] && HOLD[c] !== 'up')); }
   direction(): { f: number; r: number } {
+    if (this.active && (this.pilot.f || this.pilot.r)) return { f: this.pilot.f, r: this.pilot.r };
     if (this.active && (this.stick.f || this.stick.r)) return { f: this.stick.f, r: this.stick.r };
     return { f: (this.isHeld('forward') ? 1 : 0) - (this.isHeld('back') ? 1 : 0), r: (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0) };
   }
@@ -140,7 +150,7 @@ export class InputManager {
   }
   isHeld(h: Held): boolean {
     if (!this.active) return false;
-    if (h === 'guard' && (this.mouseGuard || this.touch.guard) || h === 'up' && this.touch.up || h === 'sprint' && this.stick.sprint) return true;
+    if (h === 'guard' && (this.mouseGuard || this.touch.guard) || h === 'up' && this.touch.up || h === 'sprint' && (this.stick.sprint || this.pilot.sprint) || h === 'guard' && this.pilot.guard) return true;
     for (const c of this.held) if (HOLD[c] === h) return true;
     return false;
   }

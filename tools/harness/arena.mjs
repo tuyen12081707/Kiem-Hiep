@@ -17,13 +17,13 @@ export async function arena(page) {
     const used = [];
     g.events.on('skill', (s) => used.push(s.name));
     const HELD = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
-    /** Dựng lại sân tập: người chơi giữa đường, bù nhìn cách `dist` mét phía trước. */
+    /** Dựng lại sân tập: người chơi giữa bãi trùm đã dọn (phẳng, trống; đổi bằng `T.at`), bù nhìn cách `dist` mét phía trước. */
     const reset = (dist = 3, n = 1) => {
       HELD.forEach(ku);
       for (const e of [...g.enemies]) { e.clearWarnings(); e.dispose(); }
       g.enemies.length = 0;
       g.projectiles.clear(); g.skills.reset(); g.input.clear();
-      const p = g.player, x = 0, z = -30;
+      const p = g.player, [x, z] = window.T.at;
       p.cancelAttack(); p.state = 'free'; p.stateT = 0; p.invuln = 0; p.dodgeCd = 0; p.vy = 0; p.sinceDodge = 9;
       p.velocity.set(0, 0);
       p.place(x, z, 0);
@@ -36,7 +36,9 @@ export async function arena(page) {
       used.length = 0;
       return foes;
     };
-    window.T = { g, kd, ku, tap, step, until, reset, used };
+    /** Đặt thần thông vào ô 1 rồi bấm. Phím khác (KeyR, KeyH...) thì bấm thẳng. */
+    const art = (id) => { if (/^(Key|Digit)/.test(id)) { tap(id); return; } g.player.carried = [id, null, null, null]; tap('Digit1'); };
+    window.T = { at: [0, 80], g, kd, ku, tap, art, step, until, reset, used };
   });
   return async (name) => { await page.waitForTimeout(60); await page.screenshot({ path: `${OUT}/${name}.png` }); };
 }

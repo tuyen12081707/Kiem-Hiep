@@ -1,26 +1,28 @@
 import * as THREE from 'three';
 import { CHILL, SPIRIT, trialRate } from '../core/build';
-import { ART, ELEMENT_INFO, MOVE, POWER, REALM } from '../core/balance';
+import { ART, ELEMENT_INFO, FINISH, PATH_ART, MOVE, POWER, REALM } from '../core/balance';
 import { clamp01, TAU } from '../core/math';
-import type { ArtId, Element, MoveId, StrikeSpec } from '../core/types';
+import type { ArtId, ClipName, Element, MoveId, PathArtId, StrikeSpec } from '../core/types';
 import type { Actor } from '../entities/Actor';
 import type { Enemy } from '../entities/EnemyFactory';
 import type { Held } from '../fx/SpellFx';
 import type { GameContext } from '../game/context';
+import { PathArts } from './PathArts';
 
 type Hit = { damage: number; posture: number; knockback?: number };
 const spec = (id: string, h: Hit, hitStop = 0): StrikeSpec => ({ id, kind: 'normal', damage: h.damage, posture: h.posture, knockback: h.knockback ?? 0.6, hitStop, ranged: true });
-const LIGHTNING = new THREE.Color(0.3, 0.5, 1.2), GOLD = new THREE.Color(1.05, 0.58, 0.11), VOID = new THREE.Color(0.45, 0.22, 1.15), DUSTY = new THREE.Color(0.4, 0.42, 0.36);
+const LIGHTNING = new THREE.Color(0.3, 0.5, 1.2), GOLD = new THREE.Color(1.05, 0.58, 0.11), VOID = new THREE.Color(0.45, 0.22, 1.15), PALE = new THREE.Color(0.55, 0.9, 1.1), BLOOD = new THREE.Color(1, 0.08, 0.1), SOUL = new THREE.Color(0.75, 0.12, 0.42), DUSTY = new THREE.Color(0.4, 0.42, 0.36);
+const WISP = new THREE.Color(1, 0.75, 0.85);
 const HOT = Object.fromEntries(Object.entries(ELEMENT_INFO).map(([k, v]) => [k, new THREE.Color(v.color).multiplyScalar(0.98)])) as Record<Element, THREE.Color>;
 /** Màu phát sáng của chiêu theo hệ kiếm ý đang dùng. */
 export const hotColor = (e: Element): THREE.Color => HOT[e];
 const S = {
   talisman: spec('talisman', ART.talisman, 0.03), thunder: spec('thunder', ART.thunder, 0.03), array: spec('array', ART.array), burst: spec('array', { damage: ART.array.burst, posture: ART.array.burstPosture, knockback: 5 }, 0.1),
   dharma: spec('dharma', ART.dharma, 0.07), palm: spec('palm', ART.palm, 0.16), domain: spec('domain', ART.domain), shield: spec('swordShield', MOVE.swordShield), lance: spec('swordLance', MOVE.swordLance, 0.14),
-  air: spec('airWave', MOVE.airWave, 0.02), dodge: spec('dodgeWave', MOVE.dodgeWave, 0.03), bolt: spec('comboThunder', MOVE.comboThunder, 0.05), homing: spec('homing', POWER.homing), body: spec('thunderBody', POWER.thunderBody),
+  air: spec('airWave', MOVE.airWave, 0.02), dodge: spec('dodgeWave', MOVE.dodgeWave, 0.03), rain: spec('rain', ART.rain), claw: spec('claw', ART.claw, 0.08), souls: spec('souls', ART.souls), bolt: spec('comboThunder', MOVE.comboThunder, 0.05), homing: spec('homing', POWER.homing), body: spec('thunderBody', POWER.thunderBody),
 };
 
-interface Seeker { sword: number; paper: ReturnType<GameContext['spells']['paper']> | null; pos: THREE.Vector3; vel: THREE.Vector3; target: Actor | null; life: number; wait: number; spec: StrikeSpec; mul: number; blast: number; color: THREE.Color }
+interface Seeker { sword: number; paper: ReturnType<GameContext['spells']['paper']> | null; pos: THREE.Vector3; vel: THREE.Vector3; target: Actor | null; life: number; wait: number; spec: StrikeSpec; mul: number; blast: number; color: THREE.Color; /** Phần sát thương hút lại thành máu. */ drain?: number }
 interface Later { t: number; run: () => void; /** Bị đánh gãy lúc vận công thì bỏ. */ breaks: boolean }
 interface Field { kind: 'array' | 'domain'; x: number; z: number; t: number; tick: number; time: number; radius: number; slow: number; swords: number[]; rune: Held; dome: Held; color: THREE.Color; n: number }
 
@@ -38,7 +40,15 @@ export class ArtSystem {
   private spiritT = 0;
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Vector3();
-  constructor(private readonly ctx: GameContext) {}
+  /** Bí kỹ riêng của bốn đường tu. */
+  private readonly paths: PathArts;
+  constructor(private readonly ctx: GameContext) {
+    this.paths = new PathArts(ctx, {
+      after: (t, run, breaks) => this.after(t, run, breaks), targets: (r) => this.targets(r), spot: (r, a) => this.spot(r, a), cast: (c, t, a) => this.cast(c, t, a),
+      strikeAt: (x, z, r, s, mul, c, loud) => this.strikeAt(x, z, r, s, mul, c, loud), chillFor: (e) => { this.chill.set(e, this.clock + CHILL.time); }, hot: (e) => HOT[e],
+      wisp: (pos, vel, target, life, wait, spec, mul, color, beast) => { const { spells } = this.ctx; this.seekers.push({ sword: beast ? -1 : spells.take(color), paper: beast ? spells.beast(beast, color, beast === 'fox' ? 0.95 : 0.42) : null, pos, vel, target, life, wait, spec, mul, blast: 0, color }); this.trace(pos, target ?? undefined, vel.length(), wait, color); },
+    });
+  }
 
   /** Đang vận công, chưa phóng ra. */
   get busy(): boolean { return this.later.some((l) => l.breaks); }
@@ -78,7 +88,7 @@ export class ArtSystem {
     return { x: p.x, z: p.z, e: null };
   }
   private hand(): THREE.Vector3 { return this.ctx.player.center(new THREE.Vector3()).add(this.q.set(Math.sin(this.ctx.player.yaw) * 0.5, 0.25, Math.cos(this.ctx.player.yaw) * 0.5)); }
-  private cast(clip: 'seal' | 'summon' | 'skyPalm', time: number, armor = false): void {
+  private cast(clip: ClipName, time: number, armor = false): void {
     const { player } = this.ctx;
     player.aimAssist(16);
     if (player.state === 'fly') return; // Đang bay thì thi triển ngay trên kiếm
@@ -87,7 +97,7 @@ export class ArtSystem {
   }
 
   // ───────────── Thi triển ─────────────
-  start(id: Exclude<ArtId, 'fly'>): void { this[id](); }
+  start(id: Exclude<ArtId, 'fly'>): void { if (id in PATH_ART) this.paths.run(id as PathArtId); else this[id as Exclude<ArtId, 'fly' | PathArtId>](); }
 
   private talisman(): void {
     const { player, spells, vfx } = this.ctx, a = ART.talisman, foes = this.targets(a.range), c = this.color;
@@ -96,7 +106,7 @@ export class ArtSystem {
     vfx.aura(player.pos, c, 14, 1, true);
     for (let i = 0; i < a.count; i++) {
       const k = i / (a.count - 1) - 0.5, yaw = player.yaw + k * 1.9, pos = this.hand().add(this.q.set(Math.cos(player.yaw) * -k * 2, 0.35 - Math.abs(k), Math.sin(player.yaw) * k * 2));
-      this.seekers.push({ sword: -1, paper: spells.paper(c), pos, vel: new THREE.Vector3(Math.sin(yaw), 0.22, Math.cos(yaw)).multiplyScalar(a.speed), target: foes.length ? foes[i % foes.length] : null, life: a.life, wait: 0.2 + i * 0.07, spec: S.talisman, mul: a.damage * this.power, blast: a.radius, color: c });
+      this.seekers.push({ sword: -1, paper: spells.paper(c), pos, vel: new THREE.Vector3(Math.sin(yaw), 0.22, Math.cos(yaw)).multiplyScalar(a.speed), target: foes.length ? foes[i % foes.length] : null, life: a.life, wait: 0.2 + i * 0.07, spec: S.talisman, mul: a.damage * this.ctx.player.powerOf('talisman'), blast: a.radius, color: c });
       this.trace(pos, foes[i % Math.max(1, foes.length)], a.speed, 0.2 + i * 0.07, c);
     }
   }
@@ -111,7 +121,7 @@ export class ArtSystem {
     for (let i = 0; i < a.count; i++) this.after(a.delay + i * a.interval, () => {
       const foes = this.targets(a.range), e = foes[i % Math.max(1, foes.length)], off = disc(e ? 0.5 : 3.5);
       const x = e ? e.pos.x + off[0] : player.pos.x + Math.sin(player.yaw) * 5 + off[0], z = e ? e.pos.z + off[1] : player.pos.z + Math.cos(player.yaw) * 5 + off[1];
-      this.strikeAt(x, z, a.radius, S.thunder, a.damage * this.power, LIGHTNING, i === 0 ? 0.9 : 0.35);
+      this.strikeAt(x, z, a.radius, S.thunder, a.damage * this.ctx.player.powerOf('thunder'), LIGHTNING, i === 0 ? 0.9 : 0.35);
     }, i === 0);
   }
   /** Một đạo thiên lôi đánh xuống (x, z). */
@@ -175,7 +185,7 @@ export class ArtSystem {
       this.ctx.spells.pillar(x, this.ctx.collision.heightAt(x, z), z, a.radius * 0.6, 3.5, GOLD, 0.35);
       this.ctx.sound('slam', undefined, 0.5);
       cam.kick(2);
-      combat.blast(player, x, z, a.radius, S.dharma, a.damage * this.power);
+      combat.blast(player, x, z, a.radius, S.dharma, a.damage * this.ctx.player.powerOf('dharma'));
     });
   }
   private palm(): void {
@@ -195,8 +205,61 @@ export class ArtSystem {
       world.flash(0.25);
       cam.shake(0.9);
       engine.slowMotion(0.3, 0.4);
-      combat.blast(player, at.x, at.z, a.radius, S.palm, a.damage * this.power);
+      combat.blast(player, at.x, at.z, a.radius, S.palm, a.damage * this.ctx.player.powerOf('palm'));
     });
+  }
+
+  // ───────────── Chiêu của Tiên đạo và Ma đạo ─────────────
+  private rain(): void {
+    const { player, spells, vfx, combat, collision, cam } = this.ctx, a = ART.rain, n = Math.floor(a.time / a.interval), aim = this.spot(a.range, 5);
+    this.cast('summon', 0.6, true);
+    let e = aim.e, x = aim.x, z = aim.z;
+    spells.rune(player.pos.x, player.pos.z, 2.4, PALE, 1); spells.sigil(new THREE.Vector3(x, collision.heightAt(x, z) + 9, z), player.yaw, 2.6, PALE, a.time);
+    this.ctx.sound('summon', undefined, 0.8); cam.pull(1.3, a.time * 0.8);
+    for (let i = 0; i < n; i++) this.after(0.4 + i * a.interval, () => {
+      if (!e?.alive) e = this.targets(a.range)[0] ?? null;
+      if (e) { x = e.pos.x; z = e.pos.z; }
+      const o = disc(i % 3 ? a.spread : 0.3), to = new THREE.Vector3(x + o[0], 0, z + o[1]); to.y = collision.heightAt(to.x, to.z);
+      const mul = a.damage * this.ctx.player.powerOf('rain');
+      spells.launch(-1, new THREE.Vector3(to.x + o[1] * 0.5, to.y + 10, to.z - o[0] * 0.5), to, 0.2, PALE, (p) => { vfx.sparks(p, PALE, 8, 6); vfx.ring(p.x, p.y, p.z, a.radius * 0.8, PALE, 0.3); if (i % 3 === 0) this.ctx.sound('swordFall', p, 0.5); combat.blast(player, p.x, p.z, a.radius, S.rain, mul); });
+    }, i === 0);
+  }
+  private crane(): void {
+    const { player, spells, vfx, skills } = this.ctx;
+    this.cast('seal', 0.55);
+    skills.aides.summonCranes();
+    spells.rune(player.pos.x, player.pos.z, 2.6, PALE, 1.2); spells.pillar(player.pos.x, player.pos.y, player.pos.z, 1.1, 7, PALE, 0.7); vfx.aura(player.pos, PALE, 34, 1.8, true);
+    this.ctx.sound('summon');
+  }
+  private claw(): void {
+    const { player, vfx, cam, combat, collision, spells } = this.ctx, a = ART.claw;
+    this.cast('skyPalm', 0.6, true);
+    vfx.aura(player.pos, BLOOD, 26, 1.6, true); this.ctx.sound('stealth', undefined, 1.3);
+    this.after(a.delay, () => {
+      const foes = this.targets(a.range).filter((e) => !e.def.boss).slice(0, 4), fx = Math.sin(player.yaw), fz = Math.cos(player.yaw), x = player.pos.x + fx * a.reach, z = player.pos.z + fz * a.reach;
+      for (const e of this.targets(a.range).slice(0, 5)) spells.bolt(player.center(new THREE.Vector3()), e.center(new THREE.Vector3()), BLOOD, 0.3, 0.3);
+      // Kéo dần trong vài nhịp để không xuyên vật cản
+      for (let i = 1; i <= 6; i++) this.after((a.pull * i) / 6, () => { for (const e of foes) if (e.alive) { const k = 1 / (7 - i); e.moveBy((x - e.pos.x) * k, (z - e.pos.z) * k); } });
+      this.after(a.pull + 0.03, () => {
+        const near = this.ctx.enemies.filter((e) => e.alive && !e.remote && (Math.hypot(e.pos.x - x, e.pos.z - z) < a.radius + e.radius || (e.def.boss && player.distTo(e.pos) < a.range))), before = near.reduce((s, e) => s + e.hp, 0);
+        for (let i = -1; i <= 1; i++) spells.bolt(new THREE.Vector3(x - fz * i * 0.8 - fx * 0.8, player.pos.y + 2.4, z + fx * i * 0.8 - fz * 0.8), new THREE.Vector3(x - fz * i * 0.8 + fx * 1.2, collision.heightAt(x, z) + 0.2, z + fx * i * 0.8 + fz * 1.2), BLOOD, 0.34, 0.32);
+        combat.shockwave(x, z, a.radius, BLOOD, 0.5); this.ctx.sound('slashHeavy'); cam.shake(0.35); cam.kick(6);
+        for (const e of near) combat.strike(player, e, S.claw, a.damage * this.ctx.player.powerOf('claw'), e.center(new THREE.Vector3()));
+        this.drink((before - near.reduce((s, e) => s + e.hp, 0)) * a.drain);
+      });
+    }, true);
+  }
+  private drink(hp: number): void { const { player, vfx } = this.ctx; if (hp <= 0 || !player.alive) return; player.hp = Math.min(player.maxHp, player.hp + Math.min(hp, player.maxHp * 0.3)); vfx.aura(player.pos, BLOOD, 16, 1.2, true); }
+  private souls(): void {
+    const { player, spells, vfx, cam } = this.ctx, a = ART.souls, foes = this.targets(a.range);
+    this.cast('summon', 0.7, true);
+    spells.rune(player.pos.x, player.pos.z, 3, SOUL, 1.4); spells.sigil(new THREE.Vector3(player.pos.x - Math.sin(player.yaw), player.pos.y + 3, player.pos.z - Math.cos(player.yaw)), player.yaw, 1.7, SOUL, 1.4); vfx.aura(player.pos, SOUL, 40, 2.2, true);
+    this.ctx.sound('thunder', undefined, 0.4); this.ctx.sound('stealth', undefined, 1.4); cam.pull(1.3, 1.2);
+    for (let i = 0; i < a.count; i++) {
+      const w = (i / a.count) * TAU, pos = player.center(new THREE.Vector3()).add(this.q.set(Math.cos(w) * 1.3, 0.9 + (i % 3) * 0.45, Math.sin(w) * 1.3));
+      this.seekers.push({ sword: -1, paper: null, pos, vel: new THREE.Vector3(Math.cos(w), 0.7, Math.sin(w)).multiplyScalar(a.speed), target: foes.length ? foes[i % foes.length] : null, life: a.life, wait: 0.3 + i * 0.05, spec: S.souls, mul: a.damage * this.ctx.player.powerOf('souls'), blast: 0, color: SOUL, drain: a.leech });
+      this.trace(pos, foes[i % Math.max(1, foes.length)], a.speed, 0.3 + i * 0.05, SOUL);
+    }
   }
 
   // ───────────── Linh kiếm của biến chiêu ─────────────
@@ -226,7 +289,7 @@ export class ArtSystem {
         this.ctx.sound('slam', p, 0.8);
         world.flash(0.3);
         cam.shake(0.5);
-        combat.blast(player, p.x, p.z, m.radius, S.lance, m.damage * this.power);
+        combat.blast(player, p.x, p.z, m.radius, S.lance, m.damage * player.powerOf('swords'));
       }, 0, 5.4), true);
     } else if (id === 'airWave') {
       const m = MOVE.airWave;
@@ -238,13 +301,13 @@ export class ArtSystem {
         const to = e ? e.center(new THREE.Vector3()) : new THREE.Vector3(player.pos.x + Math.sin(player.yaw) * 6 + o[0], 0, player.pos.z + Math.cos(player.yaw) * 6 + o[1]);
         if (!e) to.y = collision.heightAt(to.x, to.z);
         this.ctx.sound('slash', undefined, 0.5, i);
-        spells.launch(-1, from, to, 0.17, c, (p) => { vfx.sparks(p, c, 10, 6); vfx.impact(p, c, 1.1, this.ctx.engine.camera, 0.16); if (e?.alive) combat.strike(player, e, S.air, m.damage * this.power, p); else combat.blast(player, p.x, p.z, 1, S.air, m.damage * this.power); });
+        spells.launch(-1, from, to, 0.17, c, (p) => { vfx.sparks(p, c, 10, 6); vfx.impact(p, c, 1.1, this.ctx.engine.camera, 0.16); if (e?.alive) combat.strike(player, e, S.air, m.damage * player.powerOf('wave'), p); else combat.blast(player, p.x, p.z, 1, S.air, m.damage * player.powerOf('wave')); });
       }, i === 0);
     } else if (id === 'dodgeWave') {
       const m = MOVE.dodgeWave;
       vfx.ghost(player.rig, c, 0.5);
       this.ctx.sound('wave', undefined, 0.6);
-      this.volley(m.count, S.dodge, m.damage * this.power, m.range, c);
+      this.volley(m.count, S.dodge, m.damage * player.powerOf('wave'), m.range, c);
     } else if (id === 'comboThunder') {
       const m = MOVE.comboThunder, yaw = (player.aimAssist(10), player.yaw), x = player.pos.x, z = player.pos.z;
       player.beginCast(m.cast, true);
@@ -254,7 +317,7 @@ export class ArtSystem {
       for (let i = 0; i < m.count; i++) this.after(m.first + i * m.interval, () => {
         if (i === 0) player.rig.setGlow(0);
         const d = 1.6 + i * m.step;
-        this.strikeAt(x + Math.sin(yaw) * d, z + Math.cos(yaw) * d, m.radius, S.bolt, m.damage * this.power, LIGHTNING, i === 0 ? 0.8 : 0.25);
+        this.strikeAt(x + Math.sin(yaw) * d, z + Math.cos(yaw) * d, m.radius, S.bolt, m.damage * player.powerOf('thunder'), LIGHTNING, i === 0 ? 0.8 : 0.25);
       }, i === 0);
     }
   }
@@ -269,7 +332,11 @@ export class ArtSystem {
   }
   private trace(from: THREE.Vector3, e: Enemy | undefined, speed: number, wait: number, c: THREE.Color): void { if (e) { const to = e.center(new THREE.Vector3()); this.ctx.duel?.trace(from, to, Math.max(0.15, from.distanceTo(to) / speed), wait, c); } }
   /** Hợp Thể: thức thứ ba gọi linh kiếm. */
-  onComboFinish(): void { if (this.ctx.player.realm >= REALM.homing) this.volley(POWER.homing.count, S.homing, POWER.homing.damage * this.power, 9, this.color); }
+  onComboFinish(): void {
+    const { player } = this.ctx, path = player.build.path;
+    if (path && player.level >= FINISH.level && !this.ctx.duel) this.paths.finish(path);
+    if (player.realm >= REALM.homing) this.volley(POWER.homing.count, S.homing, POWER.homing.damage * this.power, 9, this.color);
+  }
   /** Độ Kiếp, Lôi linh căn, thiên phú: chém trúng có lúc dẫn sét. Băng linh căn làm địch chậm lại. */
   onMeleeHit(e: Actor): void {
     const { player } = this.ctx;
@@ -368,7 +435,8 @@ export class ArtSystem {
       const yaw = Math.atan2(s.vel.x, s.vel.z);
       s.paper?.set(s.pos, yaw, Math.sin(s.life * 14) * 0.25);
       if (s.sword >= 0) spells.pose(s.sword, s.pos, s.vel, s.wait > 0 ? 0.7 : 0.85);
-      vfx.particle(s.pos.x, s.pos.y, s.pos.z, 0, 0.3, 0, s.color, 0.06, 0.35, 0, 1, true, 1.5);
+      vfx.particle(s.pos.x, s.pos.y, s.pos.z, 0, 0.3, 0, s.color, s.drain ? 0.17 : 0.06, s.drain ? 0.5 : 0.35, 0, 1, true, 1.5);
+      if (s.drain) vfx.particle(s.pos.x, s.pos.y, s.pos.z, 0, 0, 0, WISP, 0.1, 0.12, 0, 1, true, 1);
       const near = s.target && s.pos.distanceTo(s.target.center(this.p)) < s.target.radius + 0.45;
       if (!near && s.life > 0 && s.pos.y > collision.heightAt(s.pos.x, s.pos.z) + 0.05) continue;
       this.seekers.splice(i, 1);
@@ -381,7 +449,7 @@ export class ArtSystem {
         vfx.flashLight(s.pos.x, s.pos.y, s.pos.z, s.color, 22);
         this.ctx.sound('slam', s.pos, 0.5);
         combat.blast(player, s.pos.x, s.pos.z, s.blast, s.spec, s.mul);
-      } else if (near && s.target) combat.strike(player, s.target, s.spec, s.mul, s.pos.clone());
+      } else if (near && s.target) { const was = s.target.hp; combat.strike(player, s.target, s.spec, s.mul, s.pos.clone()); if (s.drain) this.drink((was - s.target.hp) * s.drain); }
     }
   }
   private tickField(f: Field, dt: number): boolean {
@@ -401,7 +469,7 @@ export class ArtSystem {
     if ((f.tick -= dt) <= 0) {
       if (f.kind === 'array') {
         f.tick = ART.array.tick;
-        combat.blast(player, f.x, f.z, f.radius, S.array, ART.array.damage * this.power);
+        combat.blast(player, f.x, f.z, f.radius, S.array, ART.array.damage * player.powerOf('array'));
         this.ctx.sound('slash', new THREE.Vector3(f.x, y, f.z), 0.5, f.n++ % 3);
         const o = disc(f.radius * 0.7);
         spells.pillar(f.x + o[0], y, f.z + o[1], 0.35, 3.4, f.color, 0.35);
@@ -411,7 +479,7 @@ export class ArtSystem {
         const e = foes[f.n++ % Math.max(1, foes.length)], w = Math.random() * TAU, o = disc(f.radius * 0.8);
         const to = e ? e.center(new THREE.Vector3()) : new THREE.Vector3(f.x + o[0], collision.heightAt(f.x + o[0], f.z + o[1]), f.z + o[1]), from = new THREE.Vector3(to.x + Math.cos(w) * 4.5, to.y + 2 + Math.random() * 3, to.z + Math.sin(w) * 4.5);
         spells.sigil(from.clone(), Math.atan2(to.x - from.x, to.z - from.z), 0.7, VOID, 0.5);
-        spells.launch(-1, from, to, 0.16, VOID, (p) => { vfx.sparks(p, VOID, 9, 6); this.ctx.sound('swordFall', p, 0.5); if (e?.alive) combat.strike(player, e, S.domain, a.damage * this.power, p); }, 0.14);
+        spells.launch(-1, from, to, 0.16, VOID, (p) => { vfx.sparks(p, VOID, 9, 6); this.ctx.sound('swordFall', p, 0.5); if (e?.alive) combat.strike(player, e, S.domain, a.damage * player.powerOf('domain'), p); }, 0.14);
       }
     }
     if (!end) return true;
@@ -420,7 +488,7 @@ export class ArtSystem {
       spells.pillar(f.x, y, f.z, f.radius * 0.8, 10, f.color, 0.7);
       this.ctx.sound('execute', undefined, 0.6);
       cam.shake(0.5);
-      combat.blast(player, f.x, f.z, f.radius, S.burst, ART.array.burst * this.power);
+      combat.blast(player, f.x, f.z, f.radius, S.burst, ART.array.burst * player.powerOf('array'));
     }
     this.close(f);
     return false;
@@ -438,7 +506,7 @@ export class ArtSystem {
     });
     const blocked = projectiles.deflect(player.pos.x, player.pos.z, m.radius + 0.3);
     if (blocked) { vfx.sparks(blocked, this.color, 16, 6); this.ctx.sound('block', blocked); }
-    if ((g.tick -= dt) <= 0) { g.tick = m.tick; combat.blast(player, player.pos.x, player.pos.z, m.radius + 0.5, S.shield, m.damage * this.power); }
+    if ((g.tick -= dt) <= 0) { g.tick = m.tick; combat.blast(player, player.pos.x, player.pos.z, m.radius + 0.5, S.shield, m.damage * player.powerOf('swords')); }
     if (g.t > 0 && player.alive) return;
     g.swords.forEach((i) => spells.drop(i));
     g.dome.end();

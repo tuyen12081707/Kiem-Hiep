@@ -17,15 +17,15 @@ export const PK = {
 export type Num = number;
 export type NetEvent = [seq: number, t: number, kind: string, ...args: (number | string)[]];
 export interface NetState { t: number; x: number; y: number; z: number; yaw: number; speed: number; dirX: number; dirZ: number; vy: number; flags: number; hp: number; maxHp: number; posture: number; maxPosture: number; element: number; kills: number; deaths: number; events: NetEvent[] }
-export const FLAG = { grounded: 1, guard: 2, alive: 4, broken: 8, combat: 16 } as const;
+export const FLAG = { grounded: 1, guard: 2, alive: 4, broken: 8, combat: 16, zen: 32, sit: 64, fly: 128 } as const;
 const KEYS = ['t', 'x', 'y', 'z', 'yaw', 'speed', 'dirX', 'dirZ', 'vy', 'flags', 'hp', 'maxHp', 'posture', 'maxPosture', 'element', 'kills', 'deaths'] as const;
 const r2 = (v: number): number => Math.round(v * 100) / 100;
-export function packState(s: NetState): string {
+export function packState(s: NetState, max: number = PK.packet): string {
   const head = KEYS.map((k) => r2(s[k])), ev = s.events.map((e) => e.map((v) => (typeof v === 'number' ? r2(v) : v)));
   for (;;) {
     const out = JSON.stringify([...head, ev]);
     // Quá trần thì bỏ bớt việc cũ nhất, còn hơn cả gói bị máy chủ từ chối
-    if (out.length <= PK.packet || !ev.length) return out;
+    if (out.length <= max || !ev.length) return out;
     ev.splice(0, Math.ceil(ev.length / 4));
   }
 }

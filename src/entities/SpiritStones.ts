@@ -38,7 +38,7 @@ export class SpiritStones {
       s.vel.set(Math.cos(a) * k, 3.4 + Math.random() * 2.4, Math.sin(a) * k);
     }
   }
-  private collect(v: number): void { this.ctx.player.stones += v; this.ctx.events.emit('stones', { amount: v }); }
+  private collect(v: number): void { this.ctx.player.earn(v); this.ctx.events.emit('stones', { amount: v }); }
   /** Gom hết phần còn trên đất (khi đổi khu vực hoặc hạ gục người chơi). */
   collectAll(): void { for (const s of this.items) if (s.active) { s.active = false; this.collect(s.value); } }
   update(dt: number): void {

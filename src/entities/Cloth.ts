@@ -16,6 +16,8 @@ export class Cloth {
   private readonly anchor = new THREE.Vector3();
   private ready = false;
 
+  /** Dải này có buộc vào vật đó không. */
+  hangsFrom(o: THREE.Object3D): boolean { return this.attach === o; }
   constructor(private readonly o: ClothOptions, material: THREE.Material, depth: THREE.Material, private readonly attach: THREE.Object3D, private readonly offset: THREE.Vector3) {
     const n = o.cols * o.rows;
     this.p = new Float32Array(n * 3);

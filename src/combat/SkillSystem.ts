@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { CANCEL, DASH, PLAYER_COMBO, SKILL_IDS, SKILLS, SWORDS, WAVE } from '../core/balance';
+import { shotShare } from '../core/arms';
+import { ARMS_COMBO, CANCEL, DASH, SKILL_IDS, SKILLS, SWORDS, WAVE } from '../core/balance';
 import { clamp01, distToSegment, TAU } from '../core/math';
-import type { ArtId, SkillId, StrikeSpec } from '../core/types';
+import type { ArtId, AttackDef, ProjectileSpec, SkillId, StrikeSpec } from '../core/types';
 import { ArtSystem, hotColor } from './ArtSystem';
+import { Companions } from './Companions';
 import { MoveSystem } from './MoveSystem';
 import type { Actor } from '../entities/Actor';
 import type { GameContext } from '../game/context';
@@ -16,6 +18,7 @@ export class SkillSystem {
   readonly cooldowns: Record<SkillId, number> = Object.fromEntries(SKILL_IDS.map((id) => [id, 0])) as Record<SkillId, number>;
   readonly moves: MoveSystem;
   readonly arts: ArtSystem;
+  readonly aides: Companions;
   private comboIndex = 0;
   private chain = 0;
   private comboTimer = 0;
@@ -25,11 +28,11 @@ export class SkillSystem {
   private orbit: { t: number; ids: number[]; launched: number } | null = null;
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Vector3();
-  constructor(private readonly ctx: GameContext) { this.moves = new MoveSystem(ctx); this.arts = new ArtSystem(ctx); }
+  constructor(private readonly ctx: GameContext) { this.moves = new MoveSystem(ctx); this.arts = new ArtSystem(ctx); this.aides = new Companions(ctx, ctx.engine.scene); }
 
   reset(): void {
     for (const id of SKILL_IDS) this.cooldowns[id] = 0;
-    this.comboIndex = this.chain = 0; this.queued = false; this.waveDelay = -1; this.dash = null; this.dropOrbit(); this.moves.reset(); this.arts.reset();
+    this.comboIndex = this.chain = 0; this.queued = false; this.waveDelay = -1; this.dash = null; this.dropOrbit(); this.moves.reset(); this.arts.reset(); this.aides.reset();
   }
   get dashing(): boolean { return this.dash !== null; }
   /** Đã phóng chiêu xong, phần động tác còn lại hủy được bằng nhảy, né hay đòn khác. */
@@ -38,21 +41,20 @@ export class SkillSystem {
   get comboHits(): number { return this.comboTimer > 0 ? this.chain : 0; }
   /** Đang có nhát kế tiếp chờ nối. */
   get chaining(): boolean { return this.queued; }
-  unlocked(id: SkillId): boolean { return this.ctx.player.skills.has(id); }
+  unlocked(id: SkillId): boolean { return this.ctx.player.ready(id); }
   private get hot(): THREE.Color { return hotColor(this.ctx.player.element); }
-  private power(): number { return this.ctx.player.skillPower; }
 
   /** Kiểm tra mở khóa, hồi chiêu, nội lực; trừ chi phí nếu dùng được. */
   private pay(id: SkillId): boolean {
     const s = SKILLS[id], { player, events } = this.ctx;
     const fail = (text: string): boolean => { events.emit('notice', { text, tone: 'warn' }); this.ctx.sound('deny'); return false; };
-    if (!this.unlocked(id)) return fail(`Chưa lĩnh ngộ ${s.name} — đả tọa (C) để mở khóa`);
+    if (!this.unlocked(id)) return fail(player.skills.has(id) ? `Chưa mang theo ${s.name} — chọn trong bảng tu luyện (C)` : `Chưa lĩnh ngộ ${s.name} — đả tọa (C) để mở khóa`);
     if (this.cooldowns[id] > 0) return false;
     const cost = s.mp * player.costMul;
     if (player.mp < cost) return fail('Nội lực không đủ');
     player.mp -= cost;
-    this.cooldowns[id] = s.cooldown * player.cooldownMul;
-    events.emit('skill', { id, name: s.name, element: player.element });
+    this.cooldowns[id] = s.cooldown * player.hasteOf(id);
+    events.emit('skill', { id, name: id === 'wave' ? player.arms.wave.name : s.name, element: player.element });
     return true;
   }
 
@@ -62,21 +64,45 @@ export class SkillSystem {
     if (a) { this.queued = true; return; }
     this.startCombo(this.comboTimer > 0 ? this.comboIndex : 0);
   }
+  /** Né xong bắn ngay nhát mạnh: phần thưởng của người đánh xa thay cho Hồi Mã Thương. */
+  snap(): void { this.queued = false; this.startCombo(2); }
   private startCombo(i: number): void {
-    const { player } = this.ctx, def = PLAYER_COMBO[i];
+    const { player } = this.ctx, arms = player.arms, list = ARMS_COMBO[arms.id], def = list[i];
     this.queued = false;
-    player.aimAssist(4.6);
-    player.startAttack(def, player.attackSpeed);
-    this.comboIndex = (i + 1) % PLAYER_COMBO.length;
+    this.mark = player.aimAssist(arms.shots ? arms.range + 4 : 4.6);
+    player.startAttack(def, player.attackSpeed * arms.speed);
+    this.comboIndex = (i + 1) % list.length;
     this.chain = this.comboTimer > 0 ? this.chain + 1 : 1;
     this.comboTimer = CANCEL.comboHold;
-    this.ctx.sound(i === 2 ? 'slashHeavy' : 'slash', player.pos, 0.9, i);
+    if (!arms.shots) this.ctx.sound(i === 2 ? 'slashHeavy' : 'slash', player.pos, 0.9, i);
     if (i === 2) this.ctx.events.emit('skill', { id: 'combo', name: SKILLS.combo.name, element: player.element });
+  }
+  /** Mục tiêu đã ngắm khi ra nhát. */
+  private mark: Actor | null = null;
+  /** Tới khung ra đòn của binh khí đánh xa: bắn chùm tia của nhát này. */
+  loose(def: AttackDef): void {
+    const p = def.projectile, { cam } = this.ctx;
+    if (!p) return;
+    const spec: StrikeSpec = { id: def.id, kind: def.kind, damage: def.damage, posture: def.posture * shotShare(p.count), knockback: def.knockback * 0.5, hitStop: p.count > 1 ? 0.018 : 0.035, ranged: true, basic: 1 / p.count };
+    this.scatter(p, spec, def.damage * shotShare(p.count));
+    if (def.id.startsWith('combo3')) cam.kick(3);
+  }
+  /** Bắn một chùm về phía đã ngắm, tự bù độ cao và quay theo địch vừa chạy. */
+  private scatter(p: ProjectileSpec, spec: StrikeSpec, mul: number): void {
+    const { player, projectiles, vfx } = this.ctx, foe = this.mark?.alive ? this.mark : null;
+    if (foe) player.yaw = player.yawTo(foe.pos);
+    const y = player.pos.y + player.liftY + (p.type === 'crescent' ? 1.05 : 1.3), far = foe ? Math.max(1, player.distTo(foe.pos)) : 1, pitch = foe && p.type !== 'crescent' ? Math.max(-0.7, Math.min(0.7, Math.atan2(foe.center(this.p).y - y, far))) : 0;
+    for (let i = 0; i < p.count; i++) {
+      const yaw = player.yaw + (p.count > 1 ? (i / (p.count - 1) - 0.5) * p.spread : 0), from = new THREE.Vector3(player.pos.x + Math.sin(yaw) * 0.7, y, player.pos.z + Math.cos(yaw) * 0.7);
+      projectiles.fire({ type: p.type, src: player, from, yaw, pitch, speed: p.speed, life: p.life, radius: p.radius, spec, mul, color: this.hot, turn: p.turn, pierce: p.pierce, aim: foe });
+    }
+    vfx.sparks(this.p.set(player.pos.x + Math.sin(player.yaw) * 0.8, y, player.pos.z + Math.cos(player.yaw) * 0.8), this.hot, 6, 4, 0.04);
+    this.ctx.sound(p.type === 'arrow' ? 'bow' : p.type === 'orb' ? 'wave' : 'slash', undefined, p.type === 'orb' ? 0.45 : 0.85);
   }
   tryChain(): void {
     const { player } = this.ctx, a = player.attack;
     if (!this.queued || !a || a.phase !== 'recovery' || !a.def.id.startsWith('combo')) return;
-    if (a.def.id === 'combo3' && a.t < a.windup + a.active + a.recovery * 0.3) return;
+    if (a.def.id.startsWith('combo3') && a.t < a.windup + a.active + a.recovery * 0.3) return;
     player.attack = null;
     this.startCombo(this.comboIndex);
   }
@@ -89,22 +115,23 @@ export class SkillSystem {
   wave(): boolean {
     if (!this.pay('wave')) return false;
     const { player } = this.ctx;
-    player.aimAssist(16);
+    this.mark = player.aimAssist(16);
     player.beginCast(0.52);
-    player.rig.play('waveCast', 0.16, 0.12, 0.24);
+    player.rig.play(player.arms.shots ? player.arms.clips[2] : 'waveCast', 0.16, 0.12, 0.24);
     player.rig.setGlow(3);
     this.waveDelay = 0.17;
     return true;
   }
   private releaseWave(): void {
-    const { player, projectiles, vfx, cam } = this.ctx;
+    const { player, vfx, cam } = this.ctx;
     const from = new THREE.Vector3(player.pos.x + Math.sin(player.yaw) * 0.8, player.pos.y + 1.05, player.pos.z + Math.cos(player.yaw) * 0.8);
-    projectiles.fire({ type: 'crescent', src: player, from, yaw: player.yaw, speed: WAVE.speed, life: WAVE.life, radius: WAVE.radius, spec: WAVE_SPEC, mul: WAVE.damage * this.power(), color: this.hot });
+    const w = player.arms.wave;
+    this.scatter(w.shot, w.shot.count > 1 ? { ...WAVE_SPEC, posture: WAVE.posture * w.share, knockback: WAVE.knockback * w.share, hitStop: 0.03 } : { ...WAVE_SPEC, posture: WAVE.posture * w.share }, WAVE.damage * w.share * player.powerOf('wave'));
     this.ctx.spells.sigil(from, player.yaw, 0.95, this.hot, 0.4);
     vfx.sparks(from, this.hot, 16, 6);
     vfx.flashLight(from.x, from.y, from.z, this.hot, 26);
     vfx.dust(from.x, player.pos.y, from.z, 10, 2.2, DUSTY, 0.3);
-    this.ctx.spells.show('wave', player.pos.x, player.pos.z, player.yaw);
+    if (!player.arms.shots) this.ctx.spells.show('wave', player.pos.x, player.pos.z, player.yaw);
     this.ctx.sound('wave');
     cam.shake(0.24);
     cam.kick(4);
@@ -141,7 +168,7 @@ export class SkillSystem {
     for (const e of [...enemies]) {
       if (!e.alive || d.hit.has(e) || distToSegment(e.pos.x, e.pos.z, x0, z0, player.pos.x, player.pos.z) > DASH.width * 0.5 + e.radius) continue;
       d.hit.add(e);
-      combat.strike(player, e, DASH_SPEC, DASH.damage * this.power(), e.center(new THREE.Vector3()));
+      combat.strike(player, e, DASH_SPEC, DASH.damage * player.powerOf('dash'), e.center(new THREE.Vector3()));
     }
     d.ghostT -= dt;
     if (d.ghostT <= 0) { d.ghostT = 0.032; vfx.ghost(player.rig, this.hot, 0.5); }
@@ -193,7 +220,7 @@ export class SkillSystem {
     const cx = t ? t.pos.x : player.pos.x + Math.sin(player.yaw) * 5, cz = t ? t.pos.z : player.pos.z + Math.cos(player.yaw) * 5;
     const to = new THREE.Vector3(cx + Math.cos(a) * r, 0, cz + Math.sin(a) * r);
     to.y = collision.heightAt(to.x, to.z);
-    const from = new THREE.Vector3(to.x + (player.pos.x - to.x) * 0.3, to.y + 11, to.z + (player.pos.z - to.z) * 0.3), mul = SWORDS.damage * this.power();
+    const from = new THREE.Vector3(to.x + (player.pos.x - to.x) * 0.3, to.y + 11, to.z + (player.pos.z - to.z) * 0.3), mul = SWORDS.damage * player.powerOf('swords');
     spells.launch(id, from, to, SWORDS.fallTime, c, (p) => {
       vfx.sparks(p, c, real ? 10 : 4, 6);
       if (!real) return;
@@ -223,6 +250,7 @@ export class SkillSystem {
     this.tickOrbit(dt);
     this.moves.update(dt);
     this.arts.update(dt);
+    this.aides.update(dt);
   }
   /** Bị đánh gãy giữa lúc vận công thì kiếm khí chưa phóng sẽ tan. */
   interrupt(): void { this.waveDelay = -1; this.queued = false; this.moves.interrupt(); this.arts.interrupt(); }

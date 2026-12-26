@@ -5,7 +5,7 @@ import { U } from '../../src/engine/materials';
 import { defaultAvatar, randomAvatar, type Avatar } from '../../src/entities/Avatar';
 import { characterModel, loadCharacterModels, type ModelId } from '../../src/entities/CharacterModels';
 import { CharacterRig, type RigStyle } from '../../src/entities/CharacterRig';
-import { avatarStyle, ENEMY_STYLES } from '../../src/entities/rigStyles';
+import { avatarStyle, ENEMY_STYLES, folkStyle } from '../../src/entities/rigStyles';
 import type { ClipName } from '../../src/core/types';
 
 const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -41,6 +41,7 @@ const api = {
   },
   hero: (a: Avatar, x = 0, yaw = 0, over: Partial<RigStyle> = {}) => api.add({ ...avatarStyle(a), ...over }, x, yaw),
   enemy: (k: keyof typeof ENEMY_STYLES, x = 0, yaw = 0) => api.add(ENEMY_STYLES[k], x, yaw),
+  folk: (id: string, x = 0, yaw = 0) => api.add(folkStyle(id) as RigStyle, x, yaw),
   /** Đặt tư thế: clip tại thời điểm u (0..3) hoặc chạy với tốc độ speed. */
   pose(i: number, clip: ClipName | null, u = 1, speed = 0, time = 0.9): void {
     const g = rigs[i], m = { speed, dirX: 0, dirZ: 1, grounded: true, vy: 0, guard: false, combat: false };
@@ -53,6 +54,8 @@ const api = {
     cam.fov = fov; cam.position.set(px, py, pz); cam.lookAt(tx, ty, tz); cam.updateProjectionMatrix();
     r.render(scene, cam);
   },
+  /** Nền sau lưng, cho ảnh chân dung. */
+  backdrop(color: number): void { scene.background = new THREE.Color(color); floor.visible = false; },
   tris: () => { r.render(scene, cam); return { tris: r.info.render.triangles, calls: r.info.render.calls }; },
   rigs: () => rigs,
 };

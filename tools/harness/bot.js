@@ -4,7 +4,7 @@ window.__bot=(opt)=>{ const g=__game, cv=g.engine.renderer.domElement, log=[], s
  const tap=c=>{kd(c);ku(c)}, click=()=>cv.dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}));
  const held={}; const hold=(c,on)=>{ if(!!held[c]===on)return; held[c]=on; on?kd(c):ku(c); };
  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
- const WP={bamboo:[[0,-48],[-3,-34],[5,-18],[-1,0],[-9,17],[-2,35],[6,51],[6,66]],temple:[[0,-36],[0,-20],[0,-9],[0,3],[0,10],[0,24],[0,35],[0,46],[0,58.5]],huashan:[[0,-47],[-5,-36],[2,-24],[0,-11],[0,0],[0,14]]};
+ let WP=null; import('/src/core/sites.ts').then((m)=>{WP=Object.fromEntries(Object.entries(m.HOME_SITE).map(([a,s])=>[a,m.SITES[s].main.map((n)=>[n.x,n.z])]));});
  // Giữ hướng vài tick rồi nhấn chiêu, như người chơi ra biến chiêu
  let mod=null, modT=0, airT=0; const combo=(k,dir)=>{ mod=dir||[null,'KeyS','KeyW','KeyA','KeyD'][Math.floor(Math.random()*5)]; if(mod){ hold('KeyW',mod==='KeyW'); hold(mod,true); modT=4; } else hold('KeyW',false); tap(k); };
  let decided=new WeakMap(), cd=0, wp=0, area='', stuck=0, last=[0,0], shopT=0, side=1;
@@ -16,7 +16,7 @@ window.__bot=(opt)=>{ const g=__game, cv=g.engine.renderer.domElement, log=[], s
  g.events.on('danger',()=>{st.danger=(st.danger||0)+1}); g.events.on('enemyBroken',()=>{st.broken=(st.broken||0)+1});
  const used=st.skills={}; g.events.on('skill',s=>{used[s.name]=(used[s.name]||0)+1});
  let prevCleared=0;
- const shop=()=>{ const card=document.querySelector('.cult .card'); if(card){ card.click(); return; } const btns=[...document.querySelectorAll('.cult .btn')].filter(b=>!b.disabled); if(!btns.length){ document.querySelector('.cult .close').click(); return; }
+ const shop=()=>{ const card=document.querySelector('.cult .card'); if(card){ card.click(); return; } const btns=[...document.querySelectorAll('.cult .btn:not(.carry):not(.put .btn):not(.hold)')].filter(b=>!b.disabled); if(!btns.length){ document.querySelector('.cult .close').click(); return; }
   const pr=[/Đột phá/,/Lĩnh ngộ/]; const b=btns.find(b=>pr[0].test(b.textContent))||btns.find(b=>pr[1].test(b.textContent))||btns[Math.floor(Math.random()*btns.length)]; b.click(); };
  let prevState=''; const tick=()=>{ st.t+=1/60; const p=g.player; if(g.state!==prevState){ if(g.state==='playing') for(const c in held) held[c]=false; prevState=g.state; }
   st.pos=[+p.pos.x.toFixed(1),+p.pos.z.toFixed(1),g.state,wp,g.encounters.boss?.hp|0,foesNear()]; if(g.state==='cultivate'){ if((shopT+=1/60)>.3){shopT=0;shop();} return; }
@@ -29,21 +29,22 @@ window.__bot=(opt)=>{ const g=__game, cv=g.engine.renderer.domElement, log=[], s
    for(const e of foes){ const k=e.attack; if(!k||k.phase!=='windup')continue; const left=k.windup-k.t, reach=e.distTo(p.pos)-(k.def.lunge+k.def.range+(k.def.aoe?.radius||0)); if(k.def.projectile||reach>1.5)continue;
      if(left<.1&&!decided.has(k)){ decided.set(k,1); if(Math.random()<opt.miss)continue; if(k.def.kind==='danger'){ side=-side; hold('KeyW',false); hold(side>0?'KeyD':'KeyA',true); setTimeout(()=>{hold('KeyD',false);hold('KeyA',false)},0); tap('ShiftLeft'); } else tap('KeyV'); return; } }
    for(const s of g.projectiles.shots){ if(s.active&&s.src.team==='enemy'&&!s.reflected&&!decided.has(s.spec)){ const q=Math.hypot(s.pos.x-p.pos.x,s.pos.z-p.pos.z); if(q<2.6){decided.set(s.spec,1); if(Math.random()>opt.miss)tap('KeyV');return;} } }
-   if(p.hp<p.maxHp*.4&&p.potions>0&&(d>3.2||!foes.some(e=>e.attack))){ hold('KeyW',false); tap('KeyG'); return; }
-   const want={kim:'Digit4',moc:'Digit1',tho:'Digit2',thuy:'Digit5',hoa:'Digit3'}[f.element], has={kim:'hoa',moc:'kim',tho:'moc',thuy:'tho',hoa:'thuy'}[f.element]; if(p.element!==has)tap(want);
+   if(p.hp<p.maxHp*.4&&p.potions>0&&(d>3.2||!foes.some(e=>e.attack))){ hold('KeyW',false); tap('Digit5'); return; }
+   if(p.edge&&p.element!==p.edge)tap('KeyG');
    if(airT>0&&--airT===0)click();
    const yaw=Math.atan2(f.pos.x-p.pos.x,f.pos.z-p.pos.z); look(yaw); if(mod){ if(--modT<=0){ if(mod!=='KeyW')hold(mod,false); mod=null; } } else hold('KeyW',d>2.1);
-   if(cd<=0){ cd=.12+Math.random()*.18; const art=[['talisman','KeyX',16],['thunder','KeyZ',26],['array','KeyB',38],['dharma','KeyN',45],['palm','KeyY',55],['domain','KeyU',65]].find(([id,,mp])=>p.skills.has(id)&&g.skills.cooldowns[id]<=0&&p.mp>=mp&&(boss||foes.length>1||id==='talisman')); if(art&&d<12&&Math.random()<.35)tap(art[1]); else if(p.skills.has('swords')&&p.mp>=50&&g.skills.cooldowns.swords<=0&&(boss||foes.length>2))tap('KeyR'); else if(p.skills.has('wave')&&p.mp>=(p.skills.has('swords')&&boss?66:16)&&g.skills.cooldowns.wave<=0)combo('KeyQ'); else if(p.skills.has('dash')&&d>5&&d<9&&p.mp>30&&g.skills.cooldowns.dash<=0)tap('KeyE'); else if(p.skills.has('dash')&&d<2.2&&p.mp>30&&Math.random()<.08)combo('KeyE','KeyS'); else if(d<2.9){ if(p.grounded&&!p.attack&&Math.random()<.07){tap('Space');airT=14;} else click(); } }
+   if(cd<=0){ cd=.12+Math.random()*.18; const art=p.carried.map((id,i)=>[id,'Digit'+(i+1),{talisman:16,thunder:26,array:38,dharma:45,palm:55,domain:65}[id]??40]).find(([id,,mp])=>id&&g.skills.cooldowns[id]<=0&&p.mp>=mp&&(boss||foes.length>1||id==='talisman')); if(art&&d<12&&Math.random()<.35)tap(art[1]); else if(p.skills.has('swords')&&p.mp>=50&&g.skills.cooldowns.swords<=0&&(boss||foes.length>2))tap('KeyR'); else if(p.skills.has('wave')&&p.mp>=(p.skills.has('swords')&&boss?66:16)&&g.skills.cooldowns.wave<=0)combo('KeyQ'); else if(p.skills.has('dash')&&d>5&&d<9&&p.mp>30&&g.skills.cooldowns.dash<=0)tap('KeyE'); else if(p.skills.has('dash')&&d<2.2&&p.mp>30&&Math.random()<.08)combo('KeyE','KeyS'); else if(d<2.9){ if(p.grounded&&!p.attack&&Math.random()<.07){tap('Space');airT=14;} else click(); } }
    return; }
   // ngoài trận: mua nâng cấp, đi tiếp
   if(!g.inCombat&&p.grounded&&p.stones>=26&&(st.lastShop??-99)<st.t-12&&!g.stones.items.some(s=>s.active)){ st.lastShop=st.t; tap('KeyC'); return; }
   if(g.enemies.some(e=>!e.alive)&&g.stones.items.some(s=>s.active)){ hold('KeyW',false); return; }
-  if(p.hp<p.maxHp*.5&&p.potions>1){ hold('KeyW',false); tap('KeyG'); return; }
-  const L=WP[a.id], w=L[Math.min(wp,L.length-1)]; if(Math.hypot(w[0]-p.pos.x,w[1]-p.pos.z)<1.4&&wp<L.length-1)wp++;
+  if(p.hp<p.maxHp*.5&&p.potions>1){ hold('KeyW',false); tap('Digit5'); return; }
+  if(!WP)return; const L=WP[a.id], w=L[Math.min(wp,L.length-1)]; if(Math.hypot(w[0]-p.pos.x,w[1]-p.pos.z)<1.4&&wp<L.length-1)wp++;
   moveTo(w[0],w[1]); if(a.portal?.active&&Math.hypot(a.portal.x-p.pos.x,a.portal.z-p.pos.z)<2.7)tap('KeyF');
   if((stuck+=1/60)>1){ if(Math.hypot(p.pos.x-last[0],p.pos.z-last[1])<.5){ side=-side; tap('Space'); hold(side>0?'KeyD':'KeyA',true); setTimeout(()=>{hold('KeyD',false);hold('KeyA',false)},120); st.stuck=(st.stuck||0)+1;} last=[p.pos.x,p.pos.z]; stuck=0; }
  };
  const E=g.engine, orig=E.tick.bind(E); E.setQuality('low');
  E.tick=function(now){ E.last=now; if(g.state==='playing'||g.state==='cultivate'||g.state==='dead'||g.state==='ending'){ for(let i=0;i<opt.speed;i++){ tick(); E.advance(1/60); if(g.state==='playing'){const l=g.input.takeLook(); g.cam.look(l.x,l.y); g.progress.playTime+=1/60*(i?1:0);} } if(g.timer>0)g.timer=Math.max(.001,g.timer-(opt.speed-1)/60); } else { prevState=g.state; } E.render(1/60);
+  if(g.state==='spoils'){ const b=document.querySelector('.dead:not(.hidden) .btn'); if(b&&!st.boardAt){ st.boardAt=1; mark('board '+b.textContent); b.click(); } } else st.boardAt=0;
   if(g.state==='dead'){ const b=document.querySelector('.dead:not(.hidden) .btn'); if(b){ st.deaths.push(area+':'+(g.encounters.boss?.kind||'')); wp=0; b.click(); } } };
  return st; };

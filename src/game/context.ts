@@ -13,6 +13,7 @@ import type { SwordDrops } from '../fx/SwordDrops';
 import type { CombatSystem } from '../combat/CombatSystem';
 import type { Projectiles } from '../combat/Projectiles';
 import type { SkillSystem } from '../combat/SkillSystem';
+import type { Cave } from './Cave';
 import type { Duel } from './Duel';
 import type { Actor } from '../entities/Actor';
 import type { Player } from '../entities/Player';
@@ -29,6 +30,10 @@ export interface GameEvents {
   parry: null;
   stones: { amount: number };
   phase2: { enemy: Enemy };
+  /** Vừa lên một cấp tu luyện. */
+  level: { level: number };
+  /** Có thêm nhiệm vụ làm xong. */
+  quest: { due: number };
   notice: { text: string; tone: 'info' | 'warn' | 'gold' };
 }
 
@@ -47,6 +52,8 @@ export interface GameContext {
   readonly cycle: number;
   /** Trận tỷ thí qua mạng, null khi chơi đơn. */
   readonly duel: Duel | null;
+  /** Bí Cảnh, đi một mình hoặc cả đội. */
+  readonly cave: Cave | null;
   readonly combat: CombatSystem;
   readonly skills: SkillSystem;
   readonly projectiles: Projectiles;

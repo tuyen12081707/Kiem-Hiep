@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMBAT, ELEMENT_INFO } from '../core/balance';
+import { COUNTER, COMBAT, ELEMENT_INFO } from '../core/balance';
 import type { Element, HitOutcome, StrikeSpec } from '../core/types';
 import type { Actor } from '../entities/Actor';
 import type { Enemy } from '../entities/EnemyFactory';
@@ -72,7 +72,7 @@ export class CombatSystem {
     }
   }
 
-  strike(src: Actor, tgt: Actor, spec: StrikeSpec, mul: number, point: THREE.Vector3, element: Element = src.element): HitOutcome {
+  strike(src: Actor, tgt: Actor, spec: StrikeSpec, mul: number, point: THREE.Vector3, element: Element = spec.element ?? src.element): HitOutcome {
     if (!tgt.alive) return 'immune';
     const { duel } = this.ctx;
     // Tỷ thí: đòn của người khác chỉ tính khi chính họ gửi tới, đòn của mình thì gửi sang máy họ
@@ -91,13 +91,14 @@ export class CombatSystem {
       vfx.sparks(point, GOLD, 26, 7, 0.06);
       vfx.sparks(point, WHITE, 10, 4, 0.05);
       vfx.impact(point, GOLD, 1.7, engine.camera, 0.2);
-      vfx.flashLight(point.x, point.y, point.z, GOLD, 45);
+      vfx.flashLight(point.x, point.y, point.z, GOLD, 16);
       this.ctx.sound('parry', point);
       engine.hitStop(0.085);
       engine.slowMotion(0.16, 0.45);
       cam.shake(0.32);
       cam.kick(-3);
       player.onParry(src);
+      player.openCounter(COUNTER.parry);
       if (src.addPosture((spec.ranged ? COMBAT.parryRangedPosture : COMBAT.parryPosture) * (spec.kind === 'heavy' ? 1.35 : 1))) src.onBroken();
       events.emit('parry', null);
       events.emit('damage', { pos: point.clone(), amount: 0, multiplier: 1, toPlayer: true, outcome, critical: false });
@@ -123,6 +124,7 @@ export class CombatSystem {
         tgt.onBroken();
         return 'guardBreak';
       }
+      if (tgt === player) player.openCounter(COUNTER.block);
       return outcome;
     }
     // Trúng đòn
@@ -140,7 +142,8 @@ export class CombatSystem {
     this.shove(src, tgt, spec.knockback);
     const taken = this.damage(tgt, base, src);
     events.emit('damage', { pos: point.clone(), amount: tgt === player ? taken : base, multiplier: em, toPlayer: tgt === player, outcome, critical: tgt.brokenT > 0 || edge?.crit === true });
-    if (edge && !spec.ranged && player.alive) {
+    if (edge && spec.leech && player.alive) player.hp = Math.min(player.maxHp, player.hp + Math.min(player.maxHp * 0.06, base * spec.leech));
+    if (edge && (!spec.ranged || spec.basic) && player.alive) {
       if (player.mods.leech) player.hp = Math.min(player.maxHp, player.hp + base * player.mods.leech);
       if (edge.crit) this.ctx.skills.arts.onCrit();
     }
@@ -151,7 +154,7 @@ export class CombatSystem {
       events.emit('damage', { pos: src.center(), amount: back, multiplier: 1, toPlayer: false, outcome: 'hit', critical: false });
     }
     if (tgt.alive) {
-      if (src === player) player.gainMp(spec.ranged ? 0 : player.mpOnHit);
+      if (src === player) player.gainMp(spec.basic ? player.mpOnHit * spec.basic : spec.ranged ? 0 : player.mpOnHit);
       if (tgt.addPosture(spec.posture * (em > 1 ? 1.25 : 1))) tgt.onBroken();
       else tgt.onHurt(src.pos, base, heavy);
     }
@@ -167,7 +170,10 @@ export class CombatSystem {
   hurt(tgt: Actor, amount: number, src: Actor): number { return this.damage(tgt, amount, src); }
   /** Trả về lượng máu thật sự mất, sau khi hộ thể hoặc giới hạn riêng của từng nhân vật đã chặn bớt. */
   private damage(tgt: Actor, amount: number, src: Actor): number {
-    const taken = tgt.limitDamage(amount);
+    // Thành viên trong đội: máu của quái do trưởng đội giữ, mình chỉ báo đã đánh bao nhiêu
+    if (tgt.team === 'enemy' && this.ctx.cave?.guest) return this.ctx.cave.hit(tgt as Enemy, amount);
+    const taken = tgt.limitDamage(amount, src);
+    if (tgt.team === 'enemy' && src === this.ctx.player) this.ctx.cave?.count(tgt as Enemy, taken);
     tgt.hp = Math.max(0, tgt.hp - taken);
     if (tgt.hp > 0) return Math.max(0, taken);
     tgt.alive = false;

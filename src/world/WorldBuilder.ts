@@ -3,15 +3,15 @@ import type { AreaId } from '../core/types';
 import type { GameEngine } from '../engine/GameEngine';
 import { disposeTree, U } from '../engine/materials';
 import type { Area } from './Area';
-import { buildAncientTemple } from './areas/AncientTemple';
-import { buildBambooForest } from './areas/BambooForest';
-import { buildHuaShan } from './areas/HuaShan';
 import { buildSelectStage } from './areas/SelectStage';
+import { buildHome } from './areas/Homestead';
 import { buildTitlePeak } from './areas/TitlePeak';
+import { buildAncientTemple, buildBambooForest, buildHuaShan, buildTown, buildWild } from './areas/WildLands';
+import type { Look } from './caveLooks';
 import { Sky } from './Sky';
 
-const BUILDERS: Record<AreaId | 'title' | 'stage', () => Area> = {
-  title: buildTitlePeak, stage: buildSelectStage, bamboo: buildBambooForest, temple: buildAncientTemple, huashan: buildHuaShan,
+const BUILDERS: Record<AreaId | 'title' | 'stage' | 'town' | 'home', (look?: Look) => Area> = {
+  title: buildTitlePeak, stage: buildSelectStage, bamboo: () => buildBambooForest(), temple: () => buildAncientTemple(), town: () => buildTown(), home: buildHome, huashan: () => buildHuaShan(), wild: buildWild,
 };
 
 /** Dựng, thay và dọn khu vực; gán ánh sáng, sương, bầu trời; điều khiển sấm chớp và huyết nguyệt. */
@@ -40,9 +40,11 @@ export class WorldBuilder {
     engine.scene.add(this.bolt);
   }
 
-  load(id: AreaId | 'title' | 'stage'): Area {
+  /** look: trời, nắng, sương riêng của một bí cảnh. */
+  load(id: AreaId | 'title' | 'stage' | 'town' | 'home', look?: Look): Area {
     if (this.area) disposeTree(this.area.group);
-    const a = BUILDERS[id]();
+    const a = BUILDERS[id](look);
+    if (look) { a.lighting = { ...a.lighting, ...look.light }; a.sky = { ...a.sky, ...look.sky }; a.thunder = look.thunder ?? a.thunder; }
     this.area = a;
     this.engine.scene.add(a.group);
     const l = a.lighting;

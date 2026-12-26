@@ -5,7 +5,7 @@ import { TOUCH } from './device';
  * Vật liệu PBR procedural. Mọi bề mặt được tính bằng noise trong shader, không dùng ảnh.
  * Sương mù kiểu volumetric (theo độ cao + noise + tán xạ nắng) được gắn vào mọi vật liệu qua các uniform dùng chung U.
  */
-/** Bảng số ngẫu nhiên lặp 256×256 cho điện thoại: kênh G là kênh R dời đi (37, 239), nên một lần tra được cả hai lát z kề nhau. */
+/** Bảng số ngẫu nhiên lặp 256×256: kênh G là kênh R dời đi (37, 239), nên một lần tra được cả hai lát z kề nhau. */
 function noiseTexture(): THREE.DataTexture {
   const n = 256, v = new Float32Array(n * n), d = new Uint16Array(n * n * 2);
   let s = 20011;
@@ -18,7 +18,7 @@ function noiseTexture(): THREE.DataTexture {
   return t;
 }
 /** Mọi shader dùng NOISE_GLSL đều phải có uniform này (U đã gồm sẵn). */
-export const NOISE_UNIFORMS: Record<string, THREE.IUniform> = TOUCH ? { uNoise: { value: noiseTexture() } } : {};
+export const NOISE_UNIFORMS: Record<string, THREE.IUniform> = { uNoise: { value: noiseTexture() } };
 export const U = {
   ...NOISE_UNIFORMS,
   uTime: { value: 0 },
@@ -31,22 +31,19 @@ export const U = {
   uSunGlow: { value: new THREE.Color(0xffd9a0) },
   /** Nhân vật gần camera hơn khoảng này (m) thì mờ dần để không che tầm nhìn. */
   uNear: { value: 2.6 },
+  /** Ngực người chơi, w là độ mạnh: cảnh nằm giữa camera và người chơi thì mờ đi. */
+  uHero: { value: new THREE.Vector4(0, -999, 0, 0) },
 };
 
 export const NOISE_GLSL = /* glsl */ `
 float h13(vec3 p){ p=fract(p*.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
 float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-${TOUCH ? `uniform highp sampler2D uNoise;
-// Tra bảng thay cho tám lần băm: GPU điện thoại không gánh nổi vài trăm phép băm mỗi điểm ảnh
+uniform highp sampler2D uNoise;
+// Tra bảng thay cho tám lần băm: rẻ hơn hẳn trên mọi GPU, phần dư ra dành cho chi tiết và bóng khe
 float vn3(vec3 p){ vec3 i=mod(floor(p),256.),f=fract(p); f=f*f*(3.-2.*f); vec2 t=textureLod(uNoise,(mod(i.xy+vec2(37.,239.)*i.z,256.)+f.xy+.5)/256.,0.).xy; return mix(t.x,t.y,f.z); }
 float vn2(vec2 p){ vec2 i=mod(floor(p),256.),f=fract(p); f=f*f*(3.-2.*f); return textureLod(uNoise,(i+f+.5)/256.,0.).x; }
-float fbm3(vec3 p){ return .5*vn3(p)+.25*vn3(p*2.03+vec3(7.1,3.3,5.7))+.125*vn3(p*4.12+vec3(21.5,10.,17.3))+.031; }
-float fbm2(vec2 p){ return .5*vn2(p)+.25*vn2(p*2.03+vec2(7.1,3.3))+.125*vn2(p*4.12+vec2(21.5,10.))+.031; }` : `float vn3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),
-             mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z); }
-float vn2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
-float fbm3(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn3(p); p=p*2.03+vec3(7.1,3.3,5.7); a*=.5; } return s; }
+${TOUCH ? `float fbm3(vec3 p){ return .5*vn3(p)+.25*vn3(p*2.03+vec3(7.1,3.3,5.7))+.125*vn3(p*4.12+vec3(21.5,10.,17.3))+.031; }
+float fbm2(vec2 p){ return .5*vn2(p)+.25*vn2(p*2.03+vec2(7.1,3.3))+.125*vn2(p*4.12+vec2(21.5,10.))+.031; }` : `float fbm3(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn3(p); p=p*2.03+vec3(7.1,3.3,5.7); a*=.5; } return s; }
 float fbm2(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn2(p); p=p*2.03+vec2(7.1,3.3); a*=.5; } return s; }`}
 `;
 
@@ -73,9 +70,13 @@ vec2 windBend(vec2 base,float h,float ph){
 }
 `;
 
-export type SurfaceKind = 'plain' | 'forest' | 'rock' | 'paving' | 'wood' | 'roof' | 'bamboo' | 'cloth' | 'cliff' | 'metal' | 'skin' | 'hair' | 'eye';
-export type WindKind = 'none' | 'culm' | 'leaf' | 'grass';
+export type SurfaceKind = 'plain' | 'forest' | 'rock' | 'paving' | 'wood' | 'roof' | 'bamboo' | 'cloth' | 'cliff' | 'metal' | 'skin' | 'hair' | 'eye' | 'garb' | 'drift';
+export type WindKind = 'none' | 'culm' | 'leaf' | 'grass' | 'sway';
 
+/** Chi tiết sát mắt: nd_ tắt dần khi một điểm ảnh rộng hơn hạt, nên ở xa không lấm tấm và không nhấp nháy. */
+const TURF = `float nd_=smoothstep(.075,.014,length(fwidth(vWPos))), gr_=vn3(vWPos*27.), dr_=vn2(vWPos.xz*.9+5.),
+      bl_=mix(vn2(vWPos.xz*mat2(.8,-.6,.6,.8)*vec2(31.,15.)),vn2(vWPos.xz*mat2(.5,.87,-.87,.5)*vec2(33.,16.)+9.),smoothstep(.35,.65,vn2(vWPos.xz*3.1)));
+    vec3 turf_=mix(vec3(.050,.082,.026),vec3(.135,.165,.062),mix(.5,smoothstep(.2,.8,bl_*.65+gr_*.35),nd_)); turf_=mix(turf_,vec3(.17,.145,.075)*(.7+.6*mix(.5,gr_,nd_)),smoothstep(.6,.85,dr_)*.6);`;
 /** Mỗi loại bề mặt sửa albedo (c), roughness (r) và độ cao bump (h). */
 const SURFACES: Record<SurfaceKind, string> = {
   plain: '',
@@ -104,41 +105,58 @@ const SURFACES: Record<SurfaceKind, string> = {
     moss=mix(moss,litter,smoothstep(.5,.68,fbm2(vWPos.xz*1.9+31.)));
     vec3 dirt=mix(vec3(.12,.088,.058),vec3(.25,.195,.135),f*.7+g*.4);
     float peb=smoothstep(.72,.86,vn2(vWPos.xz*6.3)); dirt=mix(dirt,vec3(.27,.26,.23),peb*.7);
-    c=mix(moss,dirt,path); r=mix(.97,.86,path*peb); h=g*.09+k*.02+peb*path*.05;`,
-  rock: `float f=fbm3(vWPos*1.3), g=fbm3(vWPos*5.1+4.); c*=.55+.95*f; c*=.8+.4*g;
-    float m=smoothstep(.35,.8,vWNormal.y+(f-.5)*1.3); c=mix(c,vec3(.055,.095,.03)*(0.6+g),m*uMoss); r=.93; h=f*.16+g*.06;`,
+    float nd_=smoothstep(.075,.014,length(fwidth(vWPos))), bl_=mix(vn2(vWPos.xz*mat2(.8,-.6,.6,.8)*vec2(31.,15.)),vn2(vWPos.xz*mat2(.5,.87,-.87,.5)*vec2(33.,16.)+9.),smoothstep(.35,.65,vn2(vWPos.xz*3.1))); moss*=mix(1.,.55+.95*bl_,nd_*.8); dirt*=mix(1.,.72+.56*vn2(vWPos.xz*33.),nd_);
+    c=mix(moss,dirt,path); r=mix(.97,.86,path*peb); h=g*.09+k*.02+peb*path*.05+bl_*.012*nd_*(1.-path);`,
+  rock: `float f=fbm3(vWPos*1.3), g=fbm3(vWPos*5.1+4.); c*=.55+.95*f; c*=.8+.4*g; h=f*.16+g*.06; ${TURF}
+    float m=smoothstep(.35,.8,vWNormal.y+(f-.5)*1.3)*uMoss; c*=1.+(gr_-.5)*.5*nd_*(1.-m); c=mix(c,mix(turf_*(.6+g),uCap.rgb*(.82+.3*g),uCap.a),m); r=.93; h+=(bl_*.014*m*(1.-uCap.a))*nd_;`,
   cliff: `float st=fbm3(vec3(vWPos.x*.25,vWPos.y*1.5,vWPos.z*.25)), f=fbm3(vWPos*.8), g=fbm3(vWPos*4.);
-    c*=.45+.9*st; c*=.75+.55*g; float m=smoothstep(.62,.95,vWNormal.y+(f-.5)*.6);
-    c=mix(c,vec3(.10,.115,.06)*(.6+g),m*uMoss); r=.95; h=st*.35+g*.07;`,
+    float up_=smoothstep(.6,.92,vWNormal.y); st=mix(st,f,up_); c*=.45+.9*st; c*=.75+.55*g; h=st*mix(.35,.1,up_)+g*.07; ${TURF}
+    // Mặt bằng: sỏi lẫn đất nện, chỗ có rêu thì mọc cỏ thấp
+    float pb_=up_*nd_*smoothstep(.76,.90,vn2(vWPos.xz*10.3+3.))*smoothstep(.47,.62,vn2(vWPos.xz*.7+17.)); c*=1.+(gr_-.5)*.55*nd_;
+    float m=smoothstep(.62,.95,vWNormal.y+(f-.5)*.6)*uMoss*(1.-pb_*.65); c=mix(c,mix(turf_*(.75+g),uCap.rgb*(.82+.3*g),uCap.a),m); r=.95; h+=(pb_*.02+bl_*.014*m*(1.-uCap.a))*nd_;`,
+  // Tuyết và cát: gợn gió, hạt lấp lánh
+  drift: `${TURF} float f=fbm2(vWPos.xz*.45), g=fbm2(vWPos.xz*2.3+7.), wv=vWPos.x*.8+vWPos.z*2.6+f*9.+g*1.6, rp=.5+.5*sin(wv*2.1), rk=smoothstep(.35,.62,f);
+    c*=.80+.30*f+.12*g; c*=1.-.13*rp*rk*nd_; c*=1.+(gr_-.5)*.22*nd_; r=mix(r,.7,step(.93,gr_)*nd_); h=f*.12+g*.05+rp*rk*.028+gr_*.006*nd_;`,
   paving: `vec2 q=vWPos.xz/uTile; q.x+=floor(q.y)*.5; vec2 id=floor(q), e=abs(fract(q)-.5);
     float rnd=h12(id), f=fbm2(vWPos.xz*1.4), g=fbm2(vWPos.xz*7.);
     float gap=smoothstep(.485-.012*g,.455-.02*g,max(e.x,e.y));
-    float crack=smoothstep(.03,.0,abs(fbm2(vWPos.xz*1.1+rnd*9.)-.5))*step(.55,rnd);
-    c*=(.72+.5*rnd*.6+.35*g)*(.75+.45*f); c=mix(vec3(.045,.05,.028),c,gap); c*=1.-crack*.55;
-    float m=smoothstep(.5,.72,f+(1.-gap)*.16); c=mix(c,vec3(.06,.10,.032)*(.55+g),m*uMoss);
-    r=mix(.72,.95,m)+.1*g; h=gap*.045+g*.022+rnd*.02-crack*.03;`,
+    float nd_=smoothstep(.075,.014,length(fwidth(vWPos))), gr_=vn2(vWPos.xz*31.), ck=fbm2(vWPos.xz*1.7+rnd*9.), crack=smoothstep(.022,.003,abs(ck-.5))*step(.80,rnd)*smoothstep(.45,.62,f+.1*g)*nd_, lip=gap*smoothstep(.40,.47,max(e.x,e.y));
+    c*=(.70+.42*rnd+.35*g)*(.75+.45*f); c*=1.+(gr_-.5)*.34*nd_; c*=1.+lip*.22; c=mix(c*vec3(.34,.36,.31),c,gap); c*=1.-crack*.36;
+    float m=smoothstep(.5,.72,f+(1.-gap)*.16); c=mix(c,mix(vec3(.06,.10,.032)*(.55+g),uCap.rgb*(.85+.2*g),uCap.a),m*uMoss);
+    r=mix(.72,.95,m)+.1*g; h=gap*(.05+rnd*.02)+g*.022-crack*.03-lip*.012+gr_*.005*nd_;`,
   wood: `float f=fbm3(vec3(vOPos.x*9.,vOPos.y*.9,vOPos.z*9.)), g=vn3(vec3(vOPos.x*46.,vOPos.y*2.,vOPos.z*46.));
     c*=.55+.75*f; c*=.8+.35*g; r=.7+.25*f; h=g*.012+f*.02;`,
   roof: `float s=abs(fract(vUvR.x)-.5)*2., b=fract(vUvR.y); float f=fbm3(vWPos*1.6);
-    c*=(.45+.75*s)*(.7+.4*b)*(.65+.7*f); c=mix(c,vec3(.06,.09,.035),smoothstep(.55,.75,f)*uMoss);
+    c*=(.45+.75*s)*(.7+.4*b)*(.65+.7*f); c=mix(c,vec3(.06,.09,.035),smoothstep(.55,.75,f)*uMoss*(1.-uCap.a)); c=mix(c,uCap.rgb*(.85+.25*f),smoothstep(.42,.62,f+vWNormal.y*.35)*uMoss*uCap.a);
     r=.78; h=sqrt(max(1.-(1.-s)*(1.-s),0.))*.09+b*.03;`,
   bamboo: `float f=fbm3(vec3(vWPos.x*4.,vWPos.y*.7,vWPos.z*4.)), g=vn3(vWPos*vec3(30.,1.5,30.)); c*=.62+.7*f; c*=.88+.24*g;
     c=mix(c,vec3(.42,.36,.16),smoothstep(.6,.82,f)*.5); r=.42+.3*f; h=g*.004;`,
+  // Mẫu làm sẵn: vColor.r là 1 ở vải, 0.5 ở đầu tóc (chỉ nhuộm dải buộc), 0 ở da. Viền là phần có màu lạnh, vải là phần trắng
+  garb: `float hi_=max(c.r,max(c.g,c.b)), lo_=min(c.r,min(c.g,c.b)), lu_=dot(c,vec3(.3,.5,.2)), sa_=(hi_-lo_)/max(hi_,.02);
+    float body_=smoothstep(.0,.75,vColor.r*2.-1.), cool_=smoothstep(uDyeEdge.x,uDyeEdge.y,sa_)*step(c.r,max(c.g,c.b)-.004)*mix(smoothstep(.55,.95,lu_/uDyeTone),smoothstep(.04,.10,hi_),body_), warm_=smoothstep(.16,.32,(c.r-c.b)/max(c.r,.02))*step(c.g,c.r)*mix(1.,smoothstep(.03,.08,lu_),uDyeHair.a);
+    vec3 hr_=mix(mix(vec3(lo_),c,.2),uDyeHair.rgb*min(mix(.26,.5,smoothstep(.2,.7,uDyeHair.g))+lu_*mix(7.,1.7,smoothstep(.2,.7,uDyeHair.g)),1.),uDyeHair.a);
+    vec3 d_=mix(mix(hr_,uDyeA*min(pow(lu_/.80,1.5),1.08)*.94,body_),uDyeB*min(lu_/uDyeTone,1.5),cool_);
+    c=mix(c,d_,uDyeOn*(1.-warm_)*mix(smoothstep(.2,.45,vColor.r),smoothstep(.02,.09,vColor.r),uDyeHair.a*(1.-smoothstep(.03,.09,lu_))));`,
 };
 
+/** Hai màu nhuộm cho mẫu làm sẵn, cùng độ sáng gốc của phần viền trong texture. */
+export interface Dye { cloth: number; trim: number; tone: number; /** Độ rực bắt đầu và chắc chắn là viền. */ edge: [number, number]; /** Nhuộm cả mái tóc. */ hair?: number }
 export interface PatchOptions {
+  dye?: Dye;
   surface?: SurfaceKind;
   wind?: WindKind;
   /** Lượng rêu 0..1 cho đá, gạch, mái. */
   moss?: number;
+  /** Thứ phủ lên mặt trên thay cho rêu: tuyết, cát, tro. */
+  cap?: THREE.ColorRepresentation;
   tile?: number;
   rim?: THREE.ColorRepresentation;
   rimPower?: number;
   /** Cho phép tan biến / tàng hình bằng dither. */
   dissolve?: { value: number };
   flash?: { value: THREE.Color };
-  /** Làm mờ khi sát camera để không che tầm nhìn. */
-  nearFade?: boolean;
+  /** Làm mờ khi sát camera để không che tầm nhìn. 'cut': mờ cả khi nằm giữa camera và người chơi. */
+  nearFade?: boolean | 'cut';
   fog?: boolean;
   translucent?: number;
 }
@@ -147,7 +165,7 @@ function vertexPatch(src: string, wind: WindKind, depthOnly: boolean, shrink: bo
   const windCode =
     wind === 'none' ? '' :
     wind === 'leaf' ? 'float wh=wp_.y-aBase.y; wp_.xz+=windBend(aBase.xz,wh,aBase.w); wp_.xyz+=.05*uWind*sin(uTime*3.1+aBase.w*7.+wp_.x*2.+vec3(0.,1.7,3.1)+wh)*uv.y;' :
-    `vec3 wb_=(modelMatrix*instanceMatrix[3]).xyz; float wh=wp_.y-wb_.y; ${wind === 'grass'
+    `vec3 wb_=(modelMatrix*instanceMatrix[3]).xyz; float wh=wp_.y-wb_.y; ${wind === 'sway' ? 'wp_.xyz+=.05*uWind*sin(uTime*1.9+dot(position,vec3(.9,1.3,1.1))+wb_.x*.7+vec3(0.,1.7,3.1))*smoothstep(.2,2.5,wh);' : wind === 'grass'
       ? 'wp_.xz+=vec2(.8,.45)*uWind*(sin(uTime*1.7+wb_.x*.5+wb_.z*.4)*.5+.35+.25*sin(uTime*4.1+wb_.x*2.))*wh*wh*.55;'
       : 'wp_.xz+=windBend(wb_.xz,wh,fract(wb_.x*3.17+wb_.z*1.71)*6.28);'}`;
   let out = src.replace('#include <common>', `#include <common>
@@ -173,10 +191,12 @@ function applyPatch(mat: THREE.Material, o: PatchOptions, depthOnly: boolean): v
   const fog = o.fog ?? true;
   const own = {
     uMoss: { value: o.moss ?? 0 },
+    uCap: { value: ((c) => new THREE.Vector4(c.r, c.g, c.b, o.cap === undefined ? 0 : 1))(new THREE.Color(o.cap ?? 0)) },
     uTile: { value: o.tile ?? 1.2 },
     uRim: { value: new THREE.Color(o.rim ?? 0x000000) },
     uRimPower: { value: o.rimPower ?? 3 },
     uTrans: { value: o.translucent ?? 0 },
+    ...(surface === 'garb' ? { uDyeOn: { value: o.dye ? 1 : 0 }, uDyeA: { value: new THREE.Color(o.dye?.cloth ?? 0xffffff) }, uDyeB: { value: new THREE.Color(o.dye?.trim ?? 0xffffff) }, uDyeTone: { value: o.dye?.tone ?? 0.4 }, uDyeHair: { value: ((h) => new THREE.Vector4(h.r, h.g, h.b, o.dye?.hair === undefined ? 0 : 1))(new THREE.Color(o.dye?.hair ?? 0)) }, uDyeEdge: { value: new THREE.Vector2(...(o.dye?.edge ?? [0.15, 0.3])) } } : {}),
     uDissolve: o.dissolve ?? { value: 0 },
     uFlash: o.flash ?? { value: new THREE.Color(0, 0, 0) },
   };
@@ -188,22 +208,27 @@ function applyPatch(mat: THREE.Material, o: PatchOptions, depthOnly: boolean): v
     shader.vertexShader = vertexPatch(shader.vertexShader, wind, depthOnly, shrink);
     const discard = `
       ${o.dissolve ? `float dn_=vn3(vOPos*vec3(17.,17.,17.)); if(uDissolve>0.001 && mix(h12(gl_FragCoord.xy),dn_,.5)*.98+.01<uDissolve) discard;` : ''}
-      ${o.nearFade && !depthOnly && !shrink ? `float nf_=smoothstep(uNear*.3,uNear,distance(vWPos,cameraPosition)); if(nf_<.995 && h12(gl_FragCoord.xy)>nf_) discard;` : ''}`;
+      ${o.nearFade && !depthOnly && !shrink ? `float nf_=smoothstep(uNear*.3,uNear,distance(vWPos,cameraPosition));
+        ${o.nearFade === 'cut' ? 'vec3 cv_=vWPos-cameraPosition, ch_=uHero.xyz-cameraPosition; float cl_=length(ch_), ct_=dot(cv_,ch_)/cl_; if(ct_<cl_-1.) nf_=min(nf_,mix(1.,smoothstep(.55,1.9,length(cv_-ch_*(ct_/cl_))),uHero.w));' : ''}
+        if(nf_<.995 && fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))))>nf_) discard;` : ''}`;
     let f = shader.fragmentShader.replace('#include <common>', `#include <common>
-      uniform float uTime; varying vec3 vWPos; varying vec3 vOPos; uniform float uDissolve,uNear;
-      ${depthOnly ? '' : 'varying vec3 vWNormal; varying vec2 vUvR; uniform float uMoss,uTile,uRimPower,uTrans; uniform vec3 uRim,uFlash;'}
+      uniform float uTime; varying vec3 vWPos; varying vec3 vOPos; uniform float uDissolve,uNear; uniform vec4 uHero;
+      ${depthOnly ? '' : 'varying vec3 vWNormal; varying vec2 vUvR; uniform float uMoss,uTile,uRimPower,uTrans; uniform vec3 uRim,uFlash; uniform vec4 uCap;'}${surface === 'garb' ? 'uniform float uDyeOn,uDyeTone; uniform vec2 uDyeEdge; uniform vec4 uDyeHair; uniform vec3 uDyeA,uDyeB;' : ''}
       ${NOISE_GLSL} ${depthOnly ? '' : FOG_GLSL}`);
     if (depthOnly) {
       f = f.replace('#include <map_fragment>', discard + '\n#include <map_fragment>');
     } else {
+      // Màu đỉnh của mẫu làm sẵn là mặt nạ nhuộm, không nhân vào màu
+      if (surface === 'garb') f = f.replace('#include <color_fragment>', '');
       f = f.replace('#include <map_fragment>', discard + '\n#include <map_fragment>')
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           float bumpH_=0.; { vec3 c=diffuseColor.rgb; float r=roughnessFactor, h=0.; ${SURFACES[surface]} diffuseColor.rgb=c; roughnessFactor=r; bumpH_=h; }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-          ${surface === 'plain' ? '' : `{ vec3 sx=dFdx(-vViewPosition), sy=dFdy(-vViewPosition); vec3 R1=cross(sy,normal), R2=cross(normal,sx); float det=dot(sx,R1);
+          ${surface === 'plain' || surface === 'garb' ? '' : `{ vec3 sx=dFdx(-vViewPosition), sy=dFdy(-vViewPosition); vec3 R1=cross(sy,normal), R2=cross(normal,sx); float det=dot(sx,R1);
             float fadeB=1./(1.+dot(vViewPosition,vViewPosition)*.0016);
             vec3 gr=sign(det)*(dFdx(bumpH_)*R1+dFdy(bumpH_)*R2)*fadeB; vec3 nn=abs(det)*normal-gr; float ln=length(nn); if(ln>1e-12) normal=nn/ln; }`}
           float nv_=1.-saturate(dot(normal,normalize(vViewPosition)));
+          ${surface === 'garb' || surface === 'cloth' ? '// Viền sáng phía ngược nắng: tách người khỏi nền\n totalEmissiveRadiance+=diffuseColor.rgb*uSunGlow*.55*pow(nv_,2.6)*smoothstep(-.35,.5,dot(vWNormal,uSunDir));' : ''}
           totalEmissiveRadiance+=uRim*pow(nv_,uRimPower)${surface === 'skin' ? '*smoothstep(.1,.4,vColor.r)' : ''}+uFlash;
           ${o.translucent ? 'totalEmissiveRadiance+=diffuseColor.rgb*uSunGlow*uTrans*pow(max(dot(normalize(vWPos-cameraPosition),uSunDir),0.),2.);' : ''}
           ${o.dissolve ? 'totalEmissiveRadiance+=vec3(.2,1.,.75)*smoothstep(.12,.0,dn_-uDissolve)*step(.02,uDissolve)*.8;' : ''}`)
@@ -224,7 +249,7 @@ function applyPatch(mat: THREE.Material, o: PatchOptions, depthOnly: boolean): v
     }
     shader.fragmentShader = f;
   };
-  const key = [surface, wind, depthOnly, fog, !!o.dissolve, !!o.nearFade, !!o.translucent].join('|');
+  const key = [surface, wind, depthOnly, fog, !!o.dissolve, String(o.nearFade), !!o.translucent].join('|');
   mat.customProgramCacheKey = () => key;
 }
 
@@ -268,7 +293,7 @@ export function fxMaterial(fragment: string, uniforms: Record<string, THREE.IUni
 export function disposeTree(root: THREE.Object3D): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.geometry) m.geometry.dispose();
+    if (m.geometry && !m.geometry.userData.keep) m.geometry.dispose();
     const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
     for (const x of mats) x.dispose();
     m.customDepthMaterial?.dispose();

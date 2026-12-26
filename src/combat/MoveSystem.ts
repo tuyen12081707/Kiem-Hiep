@@ -29,14 +29,14 @@ export class MoveSystem {
     const m = MOVES[id], { player } = this.ctx;
     // Vòng kiếm hộ thân chưa truyền được sang máy đối thủ nên khóa khi tỷ thí
     if (this.ctx.duel && id === 'swordShield') return false;
-    return player.skills.has(m.skill) && this.cooldowns[id] <= 0 && player.mp >= m.mp * player.costMul;
+    return player.ready(m.skill) && this.cooldowns[id] <= 0 && player.mp >= m.mp * player.costMul;
   }
   /** Trả về false nếu chưa dùng được; khi đó người gọi ra chiêu gốc. */
   start(id: MoveId, wishYaw: number): boolean {
     if (!this.ready(id)) return false;
     const { player, vfx, cam, engine, events } = this.ctx, m = MOVES[id];
     player.mp -= m.mp * player.costMul;
-    this.cooldowns[id] = m.cooldown * player.cooldownMul;
+    this.cooldowns[id] = m.cooldown * player.hasteOf(m.skill);
     this.last = id;
     events.emit('skill', { id: m.skill, name: m.name, element: player.element });
     player.cancelAttack();
@@ -98,7 +98,7 @@ export class MoveSystem {
         player.aimAssist(6);
         player.startAttack(MOVE_ATTACKS.airStrike);
         player.vy = MOVE.plunge.rise;
-        player.rig.setGlow(2);
+        player.rig.setGlow(1);
         this.ctx.sound('slash');
         break;
       case 'dodgeStrike':
@@ -107,6 +107,16 @@ export class MoveSystem {
         player.startAttack(MOVE_ATTACKS.dodgeStrike, player.attackSpeed);
         vfx.ghost(player.rig, this.hot, 0.35);
         this.ctx.sound('slashHeavy', undefined, 0.8);
+        break;
+      case 'counter':
+        player.aimAssist(6, undefined, Math.PI);
+        player.startAttack(MOVE_ATTACKS.counter, player.attackSpeed);
+        player.riposteT = 0;
+        player.invuln = Math.max(player.invuln, 0.2);
+        player.rig.setGlow(2);
+        vfx.ghost(player.rig, this.hot, 0.3);
+        cam.kick(4);
+        this.ctx.sound('slashHeavy');
         break;
       default: this.ctx.skills.arts.move(id);
     }
@@ -146,7 +156,7 @@ export class MoveSystem {
     for (let i = 0; i < n; i++) {
       const yaw = player.yaw + (n > 1 ? (i / (n - 1) - 0.5) * sp : 0);
       const from = new THREE.Vector3(player.pos.x + Math.sin(yaw) * 0.8, player.pos.y + 1.05, player.pos.z + Math.cos(yaw) * 0.8);
-      projectiles.fire({ type: 'crescent', src: player, from, yaw, speed: d.speed, life: d.life, radius: d.radius, spec: id === 'waveBack' ? CRESCENT : HEAVEN, mul: d.damage * player.skillPower, color: this.hot });
+      projectiles.fire({ type: 'crescent', src: player, from, yaw, speed: d.speed, life: d.life, radius: d.radius, spec: id === 'waveBack' ? CRESCENT : HEAVEN, mul: d.damage * player.powerOf('wave'), color: this.hot });
     }
     this.ctx.spells.sigil(player.center(new THREE.Vector3()).add(new THREE.Vector3(Math.sin(player.yaw) * 0.9, 0.1, Math.cos(player.yaw) * 0.9)), player.yaw, id === 'comboWave' ? 1.7 : 1.1, this.hot, 0.45);
     vfx.flashLight(player.pos.x, player.pos.y + 1.2, player.pos.z, this.hot, id === 'comboWave' ? 90 : 50);
@@ -185,7 +195,7 @@ export class MoveSystem {
       combat.shockwave(d.pos.x, d.pos.z, MOVE.retreat.radius, GOLD, 0.5);
       vfx.sparks(new THREE.Vector3(d.pos.x, d.pos.y + 1, d.pos.z), GOLD, 30, 8);
       this.ctx.sound('slam', d.pos);
-      combat.blast(player, d.pos.x, d.pos.z, MOVE.retreat.radius, DECOY, MOVE.retreat.damage * player.skillPower);
+      combat.blast(player, d.pos.x, d.pos.z, MOVE.retreat.radius, DECOY, MOVE.retreat.damage * player.powerOf('dash'));
     }
   }
 }

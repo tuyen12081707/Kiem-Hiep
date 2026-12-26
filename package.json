@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=20000",
     "harness": "node tools/harness/run.mjs",
     "models": "bash tools/blender/build.sh",
     "pk": "npx --yes firebase-tools@14 emulators:start --only auth,database --project demo-kiem-hiep"

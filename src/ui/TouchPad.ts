@@ -6,7 +6,8 @@ export interface TouchPort {
   setStick(f: number, r: number, sprint: boolean): void;
   setTouch(h: 'guard' | 'up' | 'attack', on: boolean): void;
   addLook(dx: number, dy: number): void;
-  ui(a: 'pause' | 'cultivate'): void;
+  zoomBy(v: number): void;
+  ui(a: 'pause' | 'cultivate' | 'map'): void;
 }
 /** Chặn cú click trình duyệt tự sinh khi nhấc ngón: nó rơi trúng nút của bảng vừa mở ra bên dưới. */
 const noClick = (el: HTMLElement): void => el.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); });
@@ -21,7 +22,7 @@ export class TouchPad {
   private stickId = -1;
   private ox = 0;
   private oy = 0;
-  private readonly drags = new Map<number, { x: number; y: number; x0: number; y0: number; t: number }>();
+  private readonly drags = new Map<number, { x: number; y: number; x0: number; y0: number; t: number; free?: boolean }>();
   private readonly releases = new Set<() => void>();
 
   constructor(private readonly port: TouchPort) {
@@ -41,7 +42,7 @@ export class TouchPad {
         this.stick.style.left = `${this.ox}px`; this.stick.style.top = `${this.oy}px`;
         this.stick.classList.add('on');
         this.moveStick(e);
-      } else this.track(e);
+      } else { this.track(e); const d = this.drags.get(e.pointerId); if (d) d.free = true; }
     });
     this.zone.addEventListener('pointermove', (e) => { if (e.pointerId === this.stickId) this.moveStick(e); else this.drag(e); });
     for (const k of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) this.zone.addEventListener(k, (e) => {
@@ -86,6 +87,9 @@ export class TouchPad {
   private drag(e: PointerEvent): void {
     const d = this.drags.get(e.pointerId);
     if (!d) return;
+    // Hai ngón cùng trên vùng trống: chụm hoặc xòe để kéo camera xa, gần
+    const o = d.free ? [...this.drags.values()].find((v) => v !== d && v.free) : undefined;
+    if (o) { const l0 = Math.hypot(d.x - o.x, d.y - o.y), l1 = Math.hypot(e.clientX - o.x, e.clientY - o.y); this.port.zoomBy((l0 - l1) / 260); d.x = e.clientX; d.y = e.clientY; return; }
     this.port.addLook((e.clientX - d.x) * LOOK, (e.clientY - d.y) * LOOK);
     d.x = e.clientX; d.y = e.clientY;
   }

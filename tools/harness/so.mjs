@@ -1,0 +1,70 @@
+/** Sổ tu sĩ trên máy chủ, chạy qua máy chủ dev: lập sổ, sửa số không giàu lên, mất mạng, chuyển máy, đổi máy vẫn còn nhân vật. */
+import { open, OUT, report, SAVE, state } from './browser.mjs';
+const { check, end } = report('so'), logs = [];
+const quick = (x) => { x.page.setDefaultTimeout(9000); return x; };
+const start = async (page) => { await state(page, 'title'); await page.click('.menu >> text=Tiếp Tục'); await state(page, 'playing'); };
+const synced = (page) => page.evaluate(async () => { const l = __game.ledger; for (let i = 0; i < 40; i++) { await l.flush(); if (!l.pending && l.state === 'live') return true; await new Promise((r) => setTimeout(r, 150)); } return false; });
+const look = (page) => page.evaluate(() => { const p = __game.player; return { stones: p.stones, realm: p.realm, tu: p.hold.tu, up: p.upgrades.congLuc, bag: p.hold.bag.length, name: p.build.name }; });
+
+const move = async () => {
+const a = quick(await open({ online: true, save: { ...SAVE, stones: 400, name: 'Lục Vô Trần' } }));
+await state(a.page, 'title');
+await a.page.click('.menu >> text=Sổ Tu Sĩ');
+await a.page.screenshot({ path: `${OUT}/so_lap.png` });
+await a.page.click('text=Lập sổ từ nhân vật này');
+await a.page.waitForSelector('text=Đã lập sổ trên máy chủ');
+await a.page.click('.account >> text=Quay lại');
+await start(a.page);
+check(await synced(a.page), 'lập sổ từ nhân vật có sẵn và gửi được lên máy chủ');
+await a.page.evaluate(() => { const p = __game.player; for (let i = 0; i < 3; i++) { p.do({ t: 'kill', k: 'bandit' }); p.earn(p.hold.owe); } p.do({ t: 'up', id: 'congLuc' }); });
+await synced(a.page);
+const honest = await look(a.page);
+check(honest.up === 2 && honest.stones > 400 - 60 && honest.stones < 480, 'chơi thật thì đá và tu luyện được ghi', JSON.stringify(honest));
+await a.page.evaluate(() => { const p = __game.player; p.stones = 999999; p.realm = 9; p.upgrades.congLuc = 8; p.hold.tu = 1e6; p.earn(500000); });
+await synced(a.page);
+const cheat = await look(a.page);
+check(cheat.stones === honest.stones && cheat.realm === honest.realm && cheat.up === honest.up, 'sửa số trong trình duyệt bị máy chủ trả về như cũ', JSON.stringify(cheat));
+await a.page.context().setOffline(true);
+await a.page.evaluate(() => { __game.player.do({ t: 'kill', k: 'archer' }); __game.player.earn(20); });
+await a.page.evaluate(() => __game.ledger.flush());
+const cut = await a.page.evaluate(() => [__game.ledger.state, __game.ledger.pending]);
+await a.page.context().setOffline(false);
+check(cut[0] === 'waiting' && cut[1] > 0 && (await synced(a.page)), 'mất mạng thì chờ, có mạng lại thì gửi bù', cut.join(' '));
+const last = await look(a.page);
+check(last.stones === honest.stones + 20, 'không mất đá nhặt lúc mất mạng', `${last.stones}`);
+const code = await a.page.evaluate(() => __game.ledger.code());
+
+const b = quick(await open({ online: true, touch: true, width: 844, height: 390 }));
+await state(b.page, 'title');
+await b.page.click('.menu >> text=Sổ Tu Sĩ');
+await b.page.fill('#acc-code', code);
+await b.page.click('text="Mở nhân vật"');
+await b.page.waitForSelector('text=Đã mở nhân vật từ máy chủ');
+await b.page.screenshot({ path: `${OUT}/so_mo.png` });
+await b.page.click('.account >> text=Quay lại');
+await start(b.page);
+await synced(b.page);
+const two = await look(b.page);
+check(two.name === 'Lục Vô Trần' && two.stones === last.stones && two.up === last.up && two.bag === last.bag, 'máy khác nhập mã thì mở đúng nhân vật', JSON.stringify(two));
+await a.page.reload();
+await start(a.page);
+check((await look(a.page)).stones === last.stones, 'tải lại trang vẫn đúng số');
+logs.push(...a.logs.filter((l) => !/ERR_INTERNET_DISCONNECTED/.test(l)), ...b.logs);
+await Promise.all([a.browser.close(), b.browser.close()]);
+};
+
+const fresh = async () => {
+const c = quick(await open({ online: true }));
+await state(c.page, 'title');
+await c.page.click('.menu >> text=Bắt Đầu Hành Tẩu');
+await state(c.page, 'avatar');
+await c.page.screenshot({ path: `${OUT}/so_moi.png` });
+await c.page.click('text=Chọn đường tu'); await c.page.click('text=Nhập giang hồ');
+await state(c.page, 'playing');
+check(await synced(c.page), 'hành trình mới có sổ ngay, không cần đăng ký');
+logs.push(...c.logs);
+await c.browser.close();
+};
+for (const r of await Promise.allSettled([move(), fresh()])) if (r.status === 'rejected') check(false, 'chạy hết bài', String(r.reason).slice(0, 400));
+end(logs);
+process.exit();
