@@ -44,7 +44,10 @@ export class TownUI {
     this.log.setAttribute('aria-live', 'polite');
     this.hud.append(this.world, this.log, this.bar, this.toast);
     this.world.append(this.me);
+    // Nhấn Enter hơi lâu: phím lặp rơi vào ô vừa mở, gửi câu rỗng và đóng khung ngay
+    this.input.addEventListener('keydown', (e) => { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
     if (TOUCH) this.hud.append(this.button('Nói', () => this.openChat(), 'btn talk'));
+    else { const key = this.button('', () => this.openChat(), 'chatkey'); key.append(h('kbd', '', 'Enter'), h('span', '', 'Nhấn để trò chuyện')); this.hud.append(key); }
     this.root.addEventListener('click', (e) => { if (e.target === this.root) this.close(); });
   }
   private button(text: string, run: () => void, cls = ''): HTMLButtonElement { const b = h('button', cls, text); b.type = 'button'; b.addEventListener('click', run); return b; }

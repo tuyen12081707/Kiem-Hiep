@@ -54,7 +54,7 @@ async function choi() {
   await f.up(1); await f.up(2); await f.up(3); await page.waitForTimeout(1500); await f.down(3, B.attack);
   const seen = await g(page, () => new Promise((ok) => { const s = new Set(), t0 = performance.now(); (function k() { const id = __game.player.attack?.def.id; if (id) s.add(id); if (performance.now() - t0 > 2600) ok([...s]); else requestAnimationFrame(k); })(); }));
   r.check(seen.length >= 3, 'giữ Chém tự nối ba nhát', seen.join(' '));
-  // Rời Chém sang Né phải ra né thường, không ra Hồi Mã Thương
+  // Rời Chém sang Né phải ra né thường, không ra Hồi Thân Kiếm
   await f.up(3); await f.tap(B.dodge);
   const s = await g(page, () => new Promise((ok) => { const ids = new Set(); let dodge = false; const t0 = performance.now(); (function k() { const p = __game.player; if (p.state === 'dodge') dodge = true; if (dodge && p.attack) ids.add(p.attack.def.id); if (performance.now() - t0 > 700) ok({ dodge, ids: [...ids] }); else requestAnimationFrame(k); })(); }));
   r.check(s.dodge && s.ids.length === 0, 'thả Chém rồi Né: chỉ né', JSON.stringify(s));

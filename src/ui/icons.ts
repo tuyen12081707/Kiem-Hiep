@@ -1,4 +1,6 @@
+import type { ArmsId } from '../core/arms';
 import type { SkillId } from '../core/types';
+import { ARMS_DEFS, ARMS_ICONS, type ArmsIcon } from './armsIcons';
 export type IconId = SkillId | 'potion' | 'meditate';
 const svg = (body: string): string => `<svg viewBox="0 0 64 64" aria-hidden="true">${body}</svg>`;
 /** Thanh kiếm mũi hướng lên, tâm lưỡi ở (x, y). */
@@ -14,7 +16,7 @@ export const ICON_DEFS = `<svg class="icon-defs" width="0" height="0" aria-hidde
 <linearGradient id="ic-robe" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#8fe6d6"/></linearGradient>
 <linearGradient id="ic-jar" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#ffc27a"/><stop offset=".5" stop-color="#e06a2c"/><stop offset="1" stop-color="#8a2a10"/></linearGradient>
 <radialGradient id="ic-void"><stop offset="0" stop-color="#fff"/><stop offset=".3" stop-color="#cdb0ff"/><stop offset="1" stop-color="#7a4be0" stop-opacity="0"/></radialGradient>
-<g id="ic-sword"><path d="M0-27L3.6-20L3 11H-3L-3.6-20Z" fill="url(#ic-steel)" stroke="#123" stroke-opacity=".55" stroke-width=".8"/><path d="M-9 10Q0 14.5 9 10Q8.5 15.5 0 16.5Q-8.5 15.5-9 10Z" fill="url(#ic-gold)"/><path d="M-1.9 16H1.9V25H-1.9Z" fill="#7a3a22"/><circle cy="26.5" r="2.9" fill="url(#ic-gold)"/></g>
+<g id="ic-sword"><path d="M0-27L3.6-20L3 11H-3L-3.6-20Z" fill="url(#ic-steel)" stroke="#123" stroke-opacity=".55" stroke-width=".8"/><path d="M-9 10Q0 14.5 9 10Q8.5 15.5 0 16.5Q-8.5 15.5-9 10Z" fill="url(#ic-gold)"/><path d="M-1.9 16H1.9V25H-1.9Z" fill="#7a3a22"/><circle cy="26.5" r="2.9" fill="url(#ic-gold)"/></g>${ARMS_DEFS}
 </defs></svg>`;
 export const SKILL_ICONS: Record<IconId, string> = {
   combo: svg(`<path d="M6 44C22 44 46 32 58 9C52 38 28 54 6 44Z" fill="url(#ic-jade)"/><path d="M8 30C20 29 36 20 44 6C41 24 24 36 8 30Z" fill="url(#ic-jade)" opacity=".6"/>${sword(33, 33, 45, 0.95)}`),
@@ -67,6 +69,11 @@ export const SKILL_ICONS: Record<IconId, string> = {
   meditate: svg('<circle cx="32" cy="25" r="20" fill="#7dffe0" opacity=".2"/><circle cx="32" cy="25" r="20" fill="none" stroke="#b8fff0" stroke-width="1.4" opacity=".8"/><g fill="url(#ic-robe)"><circle cx="32" cy="14" r="5.8"/><circle cx="32" cy="7.200" r="2.3"/><path d="M32 21C24 21 22 27 22 33L10 42C16 49 48 49 54 42L42 33C42 27 40 21 32 21Z"/></g><path d="M25 41L32 36L39 41L32 44Z" fill="#1c6f66"/><path d="M12 55C18 51 24 57 32 54C40 51 46 57 52 54" fill="none" stroke="#d8fff6" stroke-width="2.8" stroke-linecap="round"/>'),
   potion: svg('<path d="M27 5H37V12H27Z" fill="#7a3a22"/><path d="M26 11H38C38 17 42 18 41 23C52 27 55 36 53 44C51 54 43 59 32 59C21 59 13 54 11 44C9 36 12 27 23 23C22 18 26 17 26 11Z" fill="url(#ic-jar)" stroke="#5a1c0a" stroke-width="1.2"/><path d="M22 23.500Q32 27 42 23.500" stroke="#ffe08a" stroke-width="3" fill="none"/><path d="M32 32L43 42L32 52L21 42Z" fill="#fff0c8"/><path d="M27 39H37M32 36V48M28 45H36" stroke="#a3220f" stroke-width="2.200" stroke-linecap="round"/><path d="M17 35C15 39 15 43 17 47" stroke="#ffe6c4" stroke-width="2.600" fill="none" stroke-linecap="round" opacity=".8"/>'),
 };
+const own = (id: string): id is ArmsIcon => id === 'combo' || id === 'wave' || id === 'dash' || id === 'swords';
+/** Hình của một chiêu, bốn nút đầu theo binh khí đang cầm. */
+export const iconFor = (id: IconId, arms: ArmsId): string => (arms !== 'kiem' && own(id) ? ARMS_ICONS[arms][id] : SKILL_ICONS[id]);
+/** Lớp màu và khung: nút binh khí tròn, đổi màu theo binh khí; bí kỹ mang khung của đường tu, viền theo tiên hay ma. */
+export const slotClass = (id: IconId, arms: ArmsId, s?: { path?: string; dao?: string }): string => `s-${id}${own(id) ? ` a-${arms}` : ''}${s?.path ? ` p-${s.path}` : ''}${s?.dao ? ` d-${s.dao}` : ''}`;
 /** Sáu ô trang bị và ba pháp bảo. */
 export const SLOT_ICONS: Record<'vu' | 'bao' | 'quan' | 'hai' | 'ngoc' | 'gioi', string> = {
   vu: svg(sword(32, 34, 45, 1.1)),

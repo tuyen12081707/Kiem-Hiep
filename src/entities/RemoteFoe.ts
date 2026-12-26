@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARMS_COMBO, ELEMENTS, MOVE_ATTACKS, PLAYER, PLAYER_EXECUTE } from '../core/balance';
+import { ARMS_COMBO, ARMS_STRIKES, ELEMENTS, MOVE_ATTACKS, PLAYER, PLAYER_EXECUTE } from '../core/balance';
 import { lerp, lerpAngle } from '../core/math';
 import type { AttackDef, ClipName, EnemyDef } from '../core/types';
 import type { GameContext } from '../game/context';
@@ -11,7 +11,7 @@ import { Enemy } from './EnemyFactory';
 import { avatarStyle } from './rigStyles';
 
 const DEF: EnemyDef = { kind: 'bandit', name: '', element: 'kim', hp: 1, posture: 1, postureRegen: 0, attack: 0, walk: 0, run: 0, radius: PLAYER.radius, height: PLAYER.height, scale: 1, aggro: 0, preferred: 0, flinch: 0, stones: 0, boss: false, attacks: [] };
-const ATTACKS: Record<string, AttackDef> = Object.fromEntries([...Object.values(ARMS_COMBO).flat(), ...Object.values(MOVE_ATTACKS), PLAYER_EXECUTE].map((d) => [d.id, d]));
+export const ATTACKS: Record<string, AttackDef> = Object.fromEntries([...Object.values(ARMS_COMBO).flat(), ...Object.values(MOVE_ATTACKS), ...Object.values(ARMS_STRIKES).flatMap((s) => Object.values(s)), PLAYER_EXECUTE].map((d) => [d.id, d]));
 const TRAIL = new THREE.Color(0.75, 0.85, 1);
 
 /** Người chơi khác trong võ đài. Chỉ dựng lại những gì máy kia gửi, không tự nghĩ và không tự gây sát thương. */

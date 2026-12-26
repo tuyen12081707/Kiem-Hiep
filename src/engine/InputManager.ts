@@ -10,7 +10,7 @@ type Held = 'forward' | 'back' | 'left' | 'right' | 'guard' | 'sprint' | 'up';
 /** Dùng event.code (vị trí phím) nên bộ gõ Telex/Unikey hay bố cục phím khác không làm hỏng điều khiển. */
 const PRESS: Record<string, Action> = {
   KeyQ: 'wave', KeyE: 'dash', KeyR: 'swords', Space: 'jump', ShiftLeft: 'dodge', ShiftRight: 'dodge', Tab: 'lock',
-  KeyF: 'interact', KeyG: 'element', KeyT: 'meditate', KeyC: 'cultivate', Escape: 'pause', KeyP: 'pause', KeyK: 'cheat', Enter: 'chat', KeyV: 'guard', KeyJ: 'attack', Backquote: 'targetNext',
+  KeyF: 'interact', KeyG: 'element', KeyT: 'meditate', KeyC: 'cultivate', Escape: 'pause', KeyP: 'pause', KeyK: 'cheat', Enter: 'chat', NumpadEnter: 'chat', KeyV: 'guard', KeyJ: 'attack', Backquote: 'targetNext',
   KeyH: 'fly', KeyZ: 'auto', KeyI: 'relic1', KeyM: 'map',
   Digit1: 'slot1', Digit2: 'slot2', Digit3: 'slot3', Digit4: 'slot4', Digit5: 'potion', Digit6: 'relic1', Digit7: 'relic2',
 };
@@ -28,6 +28,7 @@ export class InputManager {
   /** Hướng đang giữ đúng lúc nhấn, để nhấn nhanh hoặc nhấn sớm vẫn ra đúng biến chiêu. */
   private readonly aim = new Map<Action, { f: number; r: number }>();
   private mouseGuard = false;
+  private mouseAttack = false;
   /** Cần gạt ảo: hướng đơn vị, hoặc 0. */
   private readonly stick = { f: 0, r: 0, sprint: false };
   private readonly touch = { guard: false, up: false, attack: false };
@@ -61,16 +62,16 @@ export class InputManager {
       // macOS không gửi keyup cho các phím nhấn kèm Cmd
       if (e.key === 'Meta') this.held.clear();
     });
-    window.addEventListener('blur', () => { this.held.clear(); this.mouseGuard = false; this.clear(); });
+    window.addEventListener('blur', () => { this.held.clear(); this.mouseGuard = this.mouseAttack = false; this.clear(); });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.active || TOUCH) return;
       e.preventDefault();
       if (!this.locked) this.requestLock();
-      if (e.button === 0) this.press('attack');
+      if (e.button === 0) { this.press('attack'); this.mouseAttack = true; }
       else if (e.button === 1) this.press('lock');
       else if (e.button === 2) { this.press('guard'); this.mouseGuard = true; }
     });
-    window.addEventListener('mouseup', (e) => { if (e.button === 2) this.mouseGuard = false; });
+    window.addEventListener('mouseup', (e) => { if (e.button === 2) this.mouseGuard = false; if (e.button === 0) this.mouseAttack = false; });
     window.addEventListener('mousemove', (e) => {
       if (!this.active) return;
       // Khi vừa khóa chuột, vài trình duyệt báo một cú nhảy rất lớn; chặn lại để camera không giật.
@@ -148,6 +149,8 @@ export class InputManager {
       if (t - dt <= 0) this.buffer.delete(a); else this.buffer.set(a, t - dt);
     }
   }
+  /** Đang giữ nút đánh: người cầm cung thì là đang kéo dây. */
+  get drawing(): boolean { return this.active && (this.mouseAttack || this.touch.attack || this.held.has('KeyJ')); }
   isHeld(h: Held): boolean {
     if (!this.active) return false;
     if (h === 'guard' && (this.mouseGuard || this.touch.guard) || h === 'up' && this.touch.up || h === 'sprint' && (this.stick.sprint || this.pilot.sprint) || h === 'guard' && this.pilot.guard) return true;

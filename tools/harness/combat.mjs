@@ -13,7 +13,7 @@ const MOVES = [
   ['dashBack', 'Kim Thiền Thoát Xác', 1.8, ['KeyS'], ['KeyE'], 34, 50],
   ['comboWave', 'Khai Thiên Trảm', 4, [], ['LMB', 'LMB', 'KeyQ'], 26, 60],
   ['airStrike', 'Lạc Nhạn Kích', 2.4, [], ['Space', '+14', 'LMB'], 22, 60],
-  ['dodgeStrike', 'Hồi Mã Thương', 2.6, ['KeyD'], ['ShiftLeft', '+13', 'LMB'], 10, 40],
+  ['dodgeStrike', 'Hồi Thân Kiếm', 2.6, ['KeyD'], ['ShiftLeft', '+13', 'LMB'], 10, 40],
   ['swordShield', 'Kiếm Liên Hộ Thân', 1.9, ['KeyS'], ['KeyR'], 40, 60],
   ['swordLance', 'Nhất Kiếm Khai Sơn', 5, ['KeyD'], ['KeyR'], 34, 60],
   ['airWave', 'Thiên Ngoại Phi Tiên', 5, [], ['Space', '+12', 'KeyQ'], 22, 70],

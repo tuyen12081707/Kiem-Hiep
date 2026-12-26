@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { HEROES, heroOf } from '../src/core/heroes';
 import { NPC_IDS } from '../src/core/npcs';
 import { CAVE_LOOKS } from '../src/world/caveLooks';
-import { ARMS_IDS, isRanged, type ArmsId } from '../src/core/arms';
+import { ARMS, ARMS_IDS, isRanged, type ArmsId } from '../src/core/arms';
 import { avatarStyle, ENEMY_STYLES, folkStyle, HERO_LOOKS } from '../src/entities/rigStyles';
 import type { WeaponKind } from '../src/entities/CharacterRig';
 import { defaultAvatar, OUTFITS, parseAvatar } from '../src/entities/Avatar';
@@ -25,12 +25,13 @@ describe('dàn nhân vật', () => {
   it('không hai người nào trông giống hệt nhau', () => {
     expect(new Set(HEROES.map((_, i) => { const s = look(i); return JSON.stringify([s.model, s.dye, s.tint, s.trinkets, s.weapon]); })).size).toBe(HEROES.length);
   });
-  it('cùng đánh gần thì tầm như nhau, chọn ai cũng không lợi hơn', () => {
-    expect(new Set(HEROES.flatMap((h, i) => (isRanged(h.arms) ? [] : [look(i).reach]))).size).toBe(1);
+  it('cùng một binh khí thì tầm như nhau, chọn ai cũng không lợi hơn', () => {
+    for (const a of ARMS_IDS.filter((x) => !isRanged(x))) expect(new Set(HEROES.flatMap((h, i) => (h.arms === a ? [look(i).reach] : []))), a).toEqual(new Set([ARMS[a].reach]));
+    expect(ARMS.thuong.reach).toBeGreaterThan(ARMS.kiem.reach);
     expect(look(0).reach).toBeGreaterThan(0.5);
   });
   it('binh khí nhìn thấy đúng với cách đánh', () => {
-    const FIT: Record<ArmsId, readonly WeaponKind[]> = { kiem: ['jian', 'saber'], trong: ['greatsword', 'demonSword', 'spear', 'held'], song: ['daggers', 'gauntlets'], cung: ['bow', 'yumi'], truong: ['staff', 'held'], phi: ['fan', 'knives', 'held'] };
+    const FIT: Record<ArmsId, readonly WeaponKind[]> = { kiem: ['jian', 'saber'], trong: ['greatsword', 'demonSword', 'held'], thuong: ['lance'], song: ['daggers', 'gauntlets'], cung: ['bow', 'yumi'], truong: ['staff', 'held'], phi: ['fan', 'knives', 'held'] };
     for (const [i, h] of HEROES.entries()) expect(FIT[h.arms], `${h.id} ${h.arms}`).toContain(look(i).weapon ?? 'jian');
   });
   it('kiểu đánh nào cũng có ít nhất ba người để chọn', () => {

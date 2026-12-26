@@ -10,9 +10,9 @@ import { CollisionWorld } from '../world/Collision';
 interface Shot {
   mesh: THREE.Object3D; type: ProjectileSpec['type']; active: boolean; turn: number; pierce: boolean; ghost: boolean; aim: Actor | null; color: THREE.Color;
   src: Actor; element: Element; spec: StrikeSpec; mul: number;
-  pos: THREE.Vector3; prev: THREE.Vector3; vel: THREE.Vector3; life: number; max: number; radius: number; hit: Set<Actor>; reflected: boolean;
+  pos: THREE.Vector3; prev: THREE.Vector3; vel: THREE.Vector3; life: number; max: number; radius: number; hit: Set<Actor>; reflected: boolean; onEnd: ((p: THREE.Vector3) => void) | null;
 }
-export interface ShotOptions { type: ProjectileSpec['type']; /** Chỉ để nhìn, không chạm ai. */ ghost?: boolean; turn?: number; pierce?: boolean; aim?: Actor | null; src: Actor; from: THREE.Vector3; yaw: number; pitch?: number; speed: number; life: number; radius: number; spec: StrikeSpec; mul: number; color: THREE.Color }
+export interface ShotOptions { type: ProjectileSpec['type']; /** Gọi một lần khi tia bay hết đường, chạm vật cản hoặc dừng lại ở mục tiêu. */ onEnd?: (p: THREE.Vector3) => void; /** Chỉ để nhìn, không chạm ai. */ ghost?: boolean; turn?: number; pierce?: boolean; aim?: Actor | null; src: Actor; from: THREE.Vector3; yaw: number; pitch?: number; speed: number; life: number; radius: number; spec: StrikeSpec; mul: number; color: THREE.Color }
 
 /** Phi tiêu và sóng kiếm khí. Phi tiêu bị gạt sẽ bay ngược lại kẻ bắn. */
 export class Projectiles {
@@ -35,7 +35,7 @@ export class Projectiles {
       }
       mesh.visible = false;
       ctx.engine.scene.add(mesh);
-      this.shots.push({ mesh, type, active: false, turn: 0, pierce: false, ghost: false, aim: null, color: new THREE.Color(), src: null as unknown as Actor, element: 'kim', spec: null as unknown as StrikeSpec, mul: 1, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, max: 1, radius: 0.3, hit: new Set(), reflected: false });
+      this.shots.push({ mesh, type, active: false, turn: 0, pierce: false, ghost: false, aim: null, color: new THREE.Color(), src: null as unknown as Actor, element: 'kim', spec: null as unknown as StrikeSpec, mul: 1, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, max: 1, radius: 0.3, hit: new Set(), reflected: false, onEnd: null });
     }
   }
   fire(o: ShotOptions): void {
@@ -45,7 +45,7 @@ export class Projectiles {
     s.pos.copy(o.from); s.prev.copy(o.from);
     const cp = Math.cos(o.pitch ?? 0);
     s.vel.set(Math.sin(o.yaw) * cp, Math.sin(o.pitch ?? 0), Math.cos(o.yaw) * cp).multiplyScalar(o.speed);
-    s.life = s.max = o.life; s.radius = o.radius; s.hit.clear(); s.reflected = false;
+    s.life = s.max = o.life; s.radius = o.radius; s.hit.clear(); s.reflected = false; s.onEnd = o.onEnd ?? null;
     s.mesh.visible = true;
     s.mesh.scale.setScalar(o.type === 'crescent' ? o.radius : o.type === 'orb' ? o.radius / 0.42 : o.pierce ? 1.7 : 1);
     if (BOLTS.has(o.type)) tint(s.mesh, o.color);
@@ -66,7 +66,7 @@ export class Projectiles {
     for (const s of this.shots) if (s.active && s.src.team === 'enemy' && !s.reflected && (!only || s.type === only) && Math.hypot(s.pos.x - x, s.pos.z - z) < r) { at = s.pos.clone(); this.kill(s); }
     return at;
   }
-  private kill(s: Shot): void { s.active = false; s.mesh.visible = false; }
+  private kill(s: Shot, done = false): void { s.active = false; s.mesh.visible = false; const f = s.onEnd; s.onEnd = null; if (done) f?.(s.pos); }
   clear(): void { for (const s of this.shots) this.kill(s); }
 
   update(dt: number): void {
@@ -84,7 +84,7 @@ export class Projectiles {
       if (!blocked) for (const c of ctx.collision.near(s.pos.x, s.pos.z)) if (c.blocksCamera && CollisionWorld.penetration(c, s.pos.x, s.pos.z, 0.1) > 0) { blocked = true; break; }
       if (blocked) {
         if (s.life > 0 && !s.ghost) { ctx.vfx.sparks(s.pos, SPARK, 8, 3.5); ctx.sound('block', s.pos, 0.35); }
-        this.kill(s);
+        this.kill(s, true);
         continue;
       }
       if (s.type === 'crescent') {
@@ -105,12 +105,13 @@ export class Projectiles {
         const src = s.reflected ? ctx.player : s.src;
         const out = ctx.combat.strike(src, t, s.spec, s.mul, s.pos.clone(), s.element);
         if (s.spec.basic && src === ctx.player && (out === 'hit' || out === 'guardBreak') && Math.random() < s.spec.basic) ctx.skills.arts.onMeleeHit(t);
+        if (s.type === 'orb' && src === ctx.player && (out === 'hit' || out === 'guardBreak')) ctx.skills.arms.onOrb(t);
         if (s.type !== 'crescent') {
           if (out === 'parry' && s.src.team === 'enemy') {
             const back = s.src.center(new THREE.Vector3()).sub(s.pos).normalize();
             s.vel.copy(back).multiplyScalar(s.vel.length() * 1.35);
             s.reflected = true; s.mul *= 2.4; s.life = 1.4; s.hit.clear(); s.hit.add(ctx.player);
-          } else if (out !== 'evade' && !s.pierce) this.kill(s);
+          } else if (out !== 'evade' && !s.pierce) this.kill(s, true);
         } else if (s.src.team === 'enemy' && out !== 'evade') this.kill(s);
       }
     }
@@ -131,4 +132,4 @@ export class Projectiles {
 }
 const SPARK = new THREE.Color(1, 0.5, 0.2), BOLTS = new Set<string>(['arrow', 'orb', 'knife']);
 /** Dựng sẵn đủ cho một người đánh xa và vài người khác trong phòng. */
-const POOL: Record<ProjectileSpec['type'], number> = { dart: 14, crescent: 16, arrow: 12, orb: 14, knife: 26 };
+const POOL: Record<ProjectileSpec['type'], number> = { dart: 14, crescent: 16, arrow: 26, orb: 18, knife: 34 };

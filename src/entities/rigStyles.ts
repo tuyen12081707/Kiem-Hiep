@@ -1,3 +1,4 @@
+import { ARMS } from '../core/arms';
 import type { EnemyKind } from '../core/types';
 import { OUTFITS, PALETTES, type Avatar } from './Avatar';
 import type { RigStyle } from './CharacterRig';
@@ -19,7 +20,7 @@ export const HERO_LOOKS: Record<string, HeroLook> = {
   phong: { model: 'ready_m', accent: 0x3f9fc4 },
   nguyet: { model: 'ready_f', accent: 0xb8d8b4 },
   han: { model: 'ready_m', cloth: 0xe4f0fa, trim: 0x3f78b0, hair: 0xe8f0f8, accent: 0x9fdcff, metal: 0xc4d4e0, glow: 0x7fd8ff, trinkets: ['topknot'], rim: 0x3a5c78 },
-  long: { model: 'ready_m', cloth: 0x1c5a5c, trim: 0xc89a3c, hair: 0x123a40, accent: 0xe8b84a, metal: 0xe0b450, weapon: 'greatsword', glow: 0x50f0d0, trinkets: ['antler'], scale: 1.03, rim: 0x1c4a48 },
+  long: { model: 'ready_m', cloth: 0x1c5a5c, trim: 0xc89a3c, hair: 0x123a40, accent: 0xe8b84a, metal: 0xe0b450, weapon: 'lance', glow: 0x50f0d0, trinkets: ['antler'], scale: 1.03, rim: 0x1c4a48 },
   xich: { model: 'ready_m', cloth: 0x241a20, trim: 0xb02418, hair: 0xb82c18, accent: 0xff5a30, metal: 0x8a6048, weapon: 'demonSword', glow: 0xff5a24, trinkets: ['swords'], rim: 0x4a1c14 },
   ho: { model: 'ready_f', cloth: 0xfbeaf0, trim: 0xe0708c, hair: 0xf6ece4, accent: 0xf08858, metal: 0xe8c078, weapon: 'staff', glow: 0xffa0c0, trinkets: ['fox', 'bloom'], rim: 0x5c3440 },
   tuyet: { model: 'ready_f', cloth: 0xcfe8f8, trim: 0x3f8cc4, hair: 0xe6f0f6, accent: 0xa8e4ff, metal: 0xc8dce8, weapon: 'staff', glow: 0x88e0ff, trinkets: ['bloom', 'wings'], rim: 0x3c6c88 },
@@ -27,10 +28,10 @@ export const HERO_LOOKS: Record<string, HeroLook> = {
   vi: { model: 'ready_f', cloth: 0xa88ae0, trim: 0x3c2478, hair: 0x4a2c7c, accent: 0xd0a8ff, metal: 0xc8b8e8, weapon: 'staff', glow: 0xc090ff, trinkets: ['moon'], rim: 0x3c2c6c },
   hanh: { model: 'ready_bandit', accent: 0x9a2c1c, metal: 0x8a7a5c, weapon: 'saber', glow: 0xffd890, rim: 0x2c2a22 },
   tung: { model: 'ready_assassin', accent: 0x6a78c8, metal: 0x707c9c, weapon: 'daggers', glow: 0x6a9cff, rim: 0x1c2848 },
-  chien: { model: 'ready_palm', accent: 0xb02a20, metal: 0xc89a48, weapon: 'greatsword', glow: 0xffc060, trinkets: ['flags'], scale: 1.02, rim: 0x5a3a16 },
+  chien: { model: 'ready_palm', accent: 0xb02a20, metal: 0xc89a48, weapon: 'lance', glow: 0xffc060, trinkets: ['flags'], scale: 1.02, rim: 0x5a3a16 },
   ca: { model: 'ready_archer', accent: 0x6a88d0, metal: 0xc8b07a, weapon: 'yumi', glow: 0x90b8ff, rim: 0x232c3c },
   van: { model: 'ready_m', cloth: 0xb8b49c, trim: 0x4a5a48, hair: 0xf0ece4, accent: 0xc89850, metal: 0x9a8a5c, glow: 0xb8ffd0, trinkets: ['beard', 'topknot'], rim: 0x34382c },
-  dong: { model: 'ready_coat', accent: 0x4aa0f0, metal: 0xc8d4e4, glow: 0x70c0ff, rim: 0x2c4058 },
+  dong: { model: 'ready_coat', weapon: 'lance', accent: 0x4aa0f0, metal: 0xc8d4e4, glow: 0x70c0ff, rim: 0x2c4058 },
   thiet: { model: 'ready_samurai', accent: 0x4a6ad0, metal: 0xa08a58, weapon: 'greatsword', glow: 0x90a8ff, rim: 0x243050 },
   quyen: { model: 'ready_boxer', accent: 0x3c8ce0, metal: 0xc8b07a, weapon: 'gauntlets', glow: 0x60b8ff, rim: 0x24384c },
   thu: { model: 'ready_wizard', accent: 0xe0b850, metal: 0xc89a48, weapon: 'held', glow: 0x60e0a8, rim: 0x1c4438 },
@@ -51,7 +52,7 @@ export const HERO_LOOKS: Record<string, HeroLook> = {
 function dress(h: HeroLook, attire: number, worn: [number, number, number] | null): RigStyle {
   const f = h.model === 'ready_f', own: [number, number, number] | null = h.cloth !== undefined && h.trim !== undefined ? [h.cloth, h.trim, h.accent] : null, d = worn ?? own;
   const dye = d ? { cloth: d[0], trim: d[1], tone: f ? 0.5 : 0.24, edge: (f ? [0.13, 0.23] : [0.2, 0.42]) as [number, number], ...(h.hair !== undefined ? { hair: h.hair } : {}) } : undefined;
-  return { ...base, own: true, model: h.model, scale: h.scale ?? 1, skirtLength: 0, weapon: h.weapon ?? 'jian', reach: 1.1, glow: h.glow ?? base.glow, glowPower: 1.1, dye, tint: h.tint, attire, trinkets: h.trinkets, palette: { trim: d ? d[2] : h.accent, metal: h.metal ?? 0xc8b07a, ...(h.hair !== undefined ? { hair: h.hair } : {}) }, cape: h.cape ?? null, rim: h.rim ?? 0x24353f };
+  return { ...base, own: true, model: h.model, scale: h.scale ?? 1, skirtLength: 0, weapon: h.weapon ?? 'jian', reach: h.weapon === 'lance' ? ARMS.thuong.reach : ARMS.kiem.reach, glow: h.glow ?? base.glow, glowPower: 1.1, dye, tint: h.tint, attire, trinkets: h.trinkets, palette: { trim: d ? d[2] : h.accent, metal: h.metal ?? 0xc8b07a, ...(h.hair !== undefined ? { hair: h.hair } : {}) }, cape: h.cape ?? null, rim: h.rim ?? 0x24353f };
 }
 /** Người giao việc và trưởng lão trong thành, khóa là mã trong npcs.ts và ELDERS. */
 const FOLK_LOOKS: Record<string, HeroLook> = {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CHEAT, ENEMIES, type SlotArt, POWER, REALM, REALMS, SKILLS, TOWER } from '../core/balance';
+import { artText, CHEAT, ENEMIES, type SlotArt, POWER, REALM, REALMS, SKILLS, TOWER } from '../core/balance';
 import { EventBus } from '../core/EventBus';
 import { clamp, damp, wrapAngle } from '../core/math';
 import type { AreaId, EnemyKind, SkillId, UpgradeId } from '../core/types';
@@ -1201,7 +1201,7 @@ export class Game implements GameContext {
     if (!this.player.learn(id)) return;
     this.audio.play('breakthrough', 0.8);
     this.ui.renderCultivate(this.player);
-    this.ui.notice(SKILLS[id].key ? `Lĩnh ngộ ${SKILLS[id].name}, nhấn ${SKILLS[id].key} để thi triển` : this.player.carried.indexOf(id as SlotArt) >= 0 ? `Lĩnh ngộ ${SKILLS[id].name}, đang nằm ở ô ${this.player.carried.indexOf(id as SlotArt) + 1}` : `Lĩnh ngộ ${SKILLS[id].name}. Bốn ô đã đầy, chọn ô để đổi chiêu`, 'gold');
+    this.ui.notice(SKILLS[id].key ? `Lĩnh ngộ ${artText(this.player.arms, id).name}, nhấn ${SKILLS[id].key} để thi triển` : this.player.carried.indexOf(id as SlotArt) >= 0 ? `Lĩnh ngộ ${artText(this.player.arms, id).name}, đang nằm ở ô ${this.player.carried.indexOf(id as SlotArt) + 1}` : `Lĩnh ngộ ${artText(this.player.arms, id).name}. Bốn ô đã đầy, chọn ô để đổi chiêu`, 'gold');
     this.vfx.ring(this.player.pos.x, this.player.pos.y, this.player.pos.z, 4, JADE, 0.9);
     this.save();
   }
@@ -1315,7 +1315,7 @@ export class Game implements GameContext {
     events.on('skill', (s) => { if (s.id !== 'dash') ui.callout(s.name, s.id === 'boss'); else ui.callout(s.name, false); });
     events.on('danger', ({ actor }) => { ui.danger(actor); if (this.player.realm >= REALM.sense) this.engine.slowMotion(POWER.sense.time, POWER.sense.scale); this.hint('danger', `<b>NGUY</b> là đòn không thể đỡ hay gạt. Nhấn ${K('Shift')} để né khi địch lao tới.`); });
     events.on('notice', (n) => ui.notice(n.text, n.tone));
-    events.on('stones', () => { ui.bumpStones(); if (!this.player.skills.has('wave') && this.player.stones >= SKILLS.wave.cost) this.hint('cultivate', `Đã đủ Linh Thạch để lĩnh ngộ ${SKILLS.wave.name}. Nhấn ${K('C')} khi ngoài trận để tu luyện.`, 12); });
+    events.on('stones', () => { ui.bumpStones(); if (!this.player.skills.has('wave') && this.player.stones >= SKILLS.wave.cost) this.hint('cultivate', `Đã đủ Linh Thạch để lĩnh ngộ ${this.player.arms.wave.name}. Nhấn ${K('C')} khi ngoài trận để tu luyện.`, 12); });
     events.on('parry', () => { this.progress.parries++; });
     events.on('enemyBroken', () => this.hint('broken', `Địch đã gãy thế! Áp sát rồi nhấn ${K('Chuột trái')} để tung <b>Phá Thế</b>.`));
     events.on('enemyDied', ({ enemy }) => {

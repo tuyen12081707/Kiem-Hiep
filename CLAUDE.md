@@ -23,6 +23,7 @@ Kẻ địch cũng dùng mẫu làm sẵn: `ready_bandit`, `ready_archer`, `read
 | `node tools/harness/daotu.mjs` | Con đường tu luyện, linh căn, thiên phú, độ kiếp |
 | `npm run pk` | Máy chủ giả lập cho tỷ thí (Java 21). Bản dev tự nối vào |
 | `node tools/harness/pk.mjs [danh\|mang]` | Hai trình duyệt đấu nhau thật qua máy chủ giả lập, cần `npm run pk` đang chạy. Hoặc `npm run harness pk`. `PK_LIVE=1`: qua máy chủ thật |
+| `node tools/harness/pkarms.mjs [cung]` | Tỷ thí bằng từng binh khí: mọi chiêu trúng được người thật và không hạ gục ngay. Cần `npm run pk` |
 | `npm run harness so` | Sổ tu sĩ: ghi đá, chống sửa số, mất mạng gửi bù, đổi máy |
 | `npm run harness town` | Tiên Thành: gặp nhau, chat, chặn, mời tỷ thí. Cần `npm run pk` |
 | `npm run harness cave` | Bí Cảnh một người, và ba trình duyệt đi chung (`doi`, cần `npm run pk`) |
@@ -33,8 +34,9 @@ Kẻ địch cũng dùng mẫu làm sẵn: `ready_bandit`, `ready_archer`, `read
 | `node tools/harness/phoban.mjs hanhtrinh` | Đi hết mười màn mới, ép trùm nổi cuồng. `node tools/harness/fps.mjs mtien`: đo nhịp một màn |
 | `npm run harness hang` | Đấu trường, Thiên Yêu, đăng nhập Google, bảng xếp hạng. Cần `npm run pk`. Phần `yeu` vặn giờ máy chủ: xóa sổ dev trước khi chạy, nếu không kỳ săn đã được phát thưởng rồi |
 | `npm run harness cho` | Vạn Bảo Lâu, khảm ngọc, linh địa, Thần Thú. Phần `cho` và `chien` vặn giờ máy chủ nên chạy riêng |
-| `npm run harness arms auto bando` | Sáu kiểu binh khí, treo máy (phím, tab ẩn, tháp), bản đồ phím M. `node tools/harness/auto.mjs do 1,3 0,14`: đo số lần thua trước khi qua từng bí cảnh theo cảnh giới và nhân vật. `node tools/harness/bando.mjs anh`: chụp bản đồ 12 màn |
+| `npm run harness arms auto bando` | Bảy kiểu binh khí, treo máy (phím, tab ẩn, tháp), bản đồ phím M. `node tools/harness/auto.mjs do 1,3 0,14`: đo số lần thua trước khi qua từng bí cảnh theo cảnh giới và nhân vật. `node tools/harness/bando.mjs anh`: chụp bản đồ 12 màn |
 | `HARNESS_URL=<url> node tools/harness/livemoi.mjs` | Bản đã deploy: bản đồ, treo máy, cung thủ. Không để lại sổ thử |
+| `node tools/harness/coche.mjs [cung]` | Cơ chế riêng của bảy binh khí và bộ biểu tượng trên nút. `arms.mjs [cung]`: sát thương Q E R và biến chiêu từng binh khí |
 | `npm run harness camera` | Lăn chuột, chụm hai ngón, camera không chui đất, chơi lại bí cảnh đúng bản đồ |
 | `npm run harness feel` | Phản kích (`phan`), vùng báo đòn (`vung`), thẻ chúc phúc của tháp (`thap`) |
 | `node tools/harness/gpu.mjs [khu]` | So chi phí GPU của từng phần cảnh trên bản điện thoại |
@@ -76,6 +78,7 @@ src/
     SkillSystem.ts      Bốn tuyệt kỹ, chuỗi liên hoàn
     MoveSystem.ts       Biến chiêu theo hướng hoặc nối đòn
     PathArts.ts         Bí kỹ của bốn đường tu
+    ArmsArts.ts         Cơ chế, E, R và biến chiêu của từng binh khí
     ArtSystem.ts        Thần thông, linh kiếm của biến chiêu, lôi kiếp, năng lực cảnh giới khi đánh trúng
     Projectiles.ts      Ám khí và kiếm khí
   entities/
@@ -193,7 +196,23 @@ Phím 1 2 3 4 là bốn ô chiêu, người chơi đặt chiêu nào vào ô nà
 
 ### Kiểu binh khí
 
-`core/arms.ts`: kiếm, song thủ, trọng binh, trượng, cung, ám khí, mỗi nhân vật một kiểu (`arms` trong `HEROES`). Chuỗi chém, chiêu Q và tầm đánh khác nhau; ba kiểu sau đánh xa bằng `Projectiles` (`fx/bolts.ts`).
+`core/arms.ts`: kiếm, thương, trọng khí, song nhận, cung, trượng, phi đao, mỗi nhân vật một kiểu (`arms` trong `HEROES`). Mỗi binh khí có chuỗi chém, cơ chế riêng (`trait`), ba chiêu Q E R, bốn biến chiêu của Q và bộ biểu tượng riêng. Số liệu ở `ARMS_ART`, `ARMS_STRIKES` (`balance.ts`), xử lý ở `combat/ArmsArts.ts` (do `SkillSystem.arms` giữ).
+
+| Binh khí | Cơ chế | E | R |
+|---|---|---|---|
+| Kiếm | Kiếm ý: gạt hoặc chém trọn ba nhát tích một tầng, đủ ba thì Q x1.5 | Lăng Ba Vi Bộ | Vạn Kiếm Quy Tông |
+| Thương | Mũi thương: đầu thương +30%, bị áp sát −15% | Độc Long Xuyên Tâm | Long Đảm Phá Trận |
+| Trọng khí | Bá thể: đang vung thì không khựng, giảm 20% sát thương | Man Ngưu Chàng | Khai Sơn Kích |
+| Song nhận | Liên kích: nhanh dần tới +25%, đâm lưng +25% | Ảnh Bộ | Vô Ảnh Loạn Vũ |
+| Cung | Giương cung: giữ nút đánh, kéo đầy thì xuyên hàng | Phản Bộ Liên Xạ | Lạc Tinh Tiễn Vũ |
+| Trượng | Linh ấn: ba linh cầu trúng thì nổ lan | Súc Địa Thành Thốn | Thái Cực Đồ |
+| Phi đao | Thu đao: nhặt đao cắm đất để Q hồi nhanh | Phi Yến Hồi Toàn | Vạn Nhận Quy Lưu |
+
+- Nội lực và hồi chiêu của Q E R giống nhau ở mọi binh khí, chỉ cân bằng bằng sát thương.
+- Tên chiêu lấy qua `artText` và `moveText`, hình qua `iconFor`, khung qua `slotClass`. Đừng đọc thẳng `SKILLS.wave.name`: đó là tên của người cầm kiếm.
+- Nút binh khí tròn, màu theo binh khí (`a-*`). Bí kỹ có khung theo đường tu (`p-*`), viền đỏ là ma đạo, viền ngọc là tiên đạo (`d-*`). `tests/arms.test.ts` chặn trùng hình, trùng tên.
+- Kéo và làm chậm phải chừa người chơi khác (`e.remote`).
+- Người chơi có khoảng miễn thương sau mỗi lần trúng, nên chiêu nhiều nhát phải dồn lực vào một nhát khi đánh `e.remote` (xem `skewer`).
 
 ### Thần thông
 
@@ -219,7 +238,7 @@ Luyện chiêu: `MASTERY`, trọng 1 đến 5, tốn điểm ngộ tính từ c�
 
 ### Biến chiêu
 
-Số liệu ở `MOVES`, `MOVE`, `MOVE_ATTACKS`; luật chọn là hàm thuần `pickMove`. Biến chiêu đang hồi hoặc thiếu nội lực thì ra chiêu gốc.
+Bảng dưới là tên của người cầm kiếm, binh khí khác có tên và chiêu riêng cho Q. Số liệu ở `MOVES`, `MOVE`, `MOVE_ATTACKS`; luật chọn là hàm thuần `pickMove`. Biến chiêu đang hồi hoặc thiếu nội lực thì ra chiêu gốc.
 
 | Phím | Tên | Nội lực | Hồi chiêu |
 |---|---|---|---|
@@ -229,7 +248,7 @@ Số liệu ở `MOVES`, `MOVE`, `MOVE_ATTACKS`; luật chọn là hàm thuần 
 | S + E | Kim Thiền Thoát Xác | 14 | 4s |
 | Chuột trái x2, Q | Khai Thiên Trảm | 22 | 5s |
 | Nhảy, chuột trái | Lạc Nhạn Kích | 0 | 1s |
-| Né, chuột trái | Hồi Mã Thương | 0 | 0.8s |
+| Né, chuột trái | Hồi Thân Kiếm | 0 | 0.8s |
 | S + R | Kiếm Liên Hộ Thân | 26 | 13s |
 | A / D + R | Nhất Kiếm Khai Sơn | 32 | 10s |
 | Nhảy, Q | Thiên Ngoại Phi Tiên | 18 | 5s |

@@ -41,6 +41,10 @@ await near(); await g(a, () => { __game.lockTarget = null; }); const hp = await 
 }
 if (on('noi')) {
 // Trò chuyện
+r.check(await a.locator('.chatkey').isVisible() && /Enter/.test(await a.locator('.chatkey').textContent()), 'máy tính luôn thấy lối mở khung chat');
+await a.keyboard.press('NumpadEnter'); r.check(await wait(a, () => __game.state === 'talk', null, 1500), 'Enter ở cụm phím số cũng mở chat'); await a.keyboard.press('Escape'); await state(a, 'playing');
+await a.keyboard.down('Enter'); await a.waitForTimeout(80); for (let i = 0; i < 4; i++) await a.keyboard.down('Enter'); await a.keyboard.up('Enter'); r.check(await g(a, () => __game.state) === 'talk', 'nhấn Enter hơi lâu thì khung chat vẫn mở'); await a.keyboard.press('Escape'); await state(a, 'playing');
+await g(a, () => document.querySelector('.chatkey').click()); r.check(await g(a, () => __game.state === 'talk' && document.activeElement.tagName === 'INPUT'), 'bấm vào thanh chat cũng mở được'); await a.keyboard.press('Escape'); await state(a, 'playing');
 await a.keyboard.press('Enter'); await state(a, 'talk'); await a.fill('[aria-label="Lời nói"]', 'Chào <b>đạo hữu</b>, vcl http://x.vn'); await a.keyboard.press('Enter'); await state(a, 'playing');
 const heard = await wait(b, () => document.querySelector('.town .log li span')) && await g(b, () => document.querySelector('.town .log li:last-child').textContent);
 r.check(heard === 'Lục Vô TrầnChào <b>đạo hữu</b>, *** [liên kết]', 'chat tới nơi, không nhận mã HTML, che từ tục và đường dẫn', String(heard));

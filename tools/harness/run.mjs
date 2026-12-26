@@ -26,7 +26,7 @@ const stages = [
   [['face', 'face.mjs']],
   [['arts', 'arts.mjs', 'chieu'], ['arts', 'arts.mjs', 'bidong']],
   [['biky', 'biky.mjs', 'kiem'], ['biky', 'biky.mjs', 'the'], ['biky', 'biky.mjs', 'phap'], ['biky', 'biky.mjs', 'linh']],
-  [['arms', 'arms.mjs'], ['auto', 'auto.mjs'], ['bando', 'bando.mjs']],
+  [['arms', 'arms.mjs'], ['arms', 'coche.mjs'], ['auto', 'auto.mjs'], ['bando', 'bando.mjs']],
   [['phoban', 'phoban.mjs']],
   [['phoban', 'phoban.mjs', 'hanhtrinh']],
   [['hanhtrinh', 'hanhtrinh.mjs', 'nguoi'], ['hanhtrinh', 'hanhtrinh.mjs', 'chinh'], ['hanhtrinh', 'hanhtrinh.mjs', 'moi'], ['hanhtrinh', 'hanhtrinh.mjs', 'bando'], ['hanhtrinh', 'hanhtrinh.mjs', 'man']],
@@ -35,7 +35,7 @@ const stages = [
   [['mobile', 'mobile.mjs', 'bocuc']],
   [['daotu', 'daotu.mjs'], ['so', 'so.mjs'], ['cave', 'cave.mjs', 'mot'], ['feel', 'feel.mjs'], ['camera', 'camera.mjs']],
   // Cần npm run pk đang chạy nên chỉ chạy khi gọi đích danh
-  ...(only.includes('pk') ? [[['pk', 'pk.mjs', 'danh'], ['pk', 'pk.mjs', 'mang']]] : []),
+  ...(only.includes('pk') ? [[['pk', 'pk.mjs', 'danh'], ['pk', 'pk.mjs', 'mang']], [['pk', 'pkarms.mjs']]] : []),
   ...(only.includes('town') ? [[['town', 'town.mjs', 'gap'], ['town', 'town.mjs', 'noi'], ['town', 'town.mjs', 'ru'], ['town', 'town.mjs', 'dau']]] : []),
   ...(only.includes('nha') ? [[['nha', 'nha.mjs']]] : []),
   ...(only.includes('quanhe') ? [[['quanhe', 'quanhe.mjs', 'tong'], ['quanhe', 'quanhe.mjs', 'doi'], ['quanhe', 'quanhe.mjs', 'man']]] : []),

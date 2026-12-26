@@ -59,7 +59,8 @@ const parts = {
     const a = await page.evaluate((t) => ({ s: __game.state, run: __game.engine.simTime - t }), t0); await hide(false); await page.waitForTimeout(300); const b = await page.evaluate(() => ({ s: __game.state, run: __game.backstage.running }));
     r.check(a.s === 'playing' && a.run > 3 && b.s === 'playing' && !b.run, 'ẩn tab vẫn đánh tiếp, mở lại thì vẽ tiếp', JSON.stringify({ a, b }));
     await page.evaluate(() => __game.setAuto(false)); await hide(true); await page.waitForTimeout(200); r.check(await page.evaluate(() => __game.state === 'paused'), 'không treo máy thì ẩn tab là tạm dừng'); await hide(false);
-    await page.evaluate(() => { __game.town = {}; __game.setAuto(true); }); r.check(await page.evaluate(() => !__game.auto.on), 'trong thành không bật được'); await page.evaluate(() => { __game.town = null; });
+    // Thành giả chỉ tồn tại trong một lượt chạy, để khung hình kế tiếp không gọi vào nó
+    r.check(await page.evaluate(() => { const g = __game; g.town = {}; g.setAuto(true); const off = !g.auto.on; g.town = null; return off; }), 'trong thành không bật được'); await page.evaluate(() => { __game.town = null; });
     logs.push(...x.logs); await x.browser.close();
   },
   /** Ba màn chính: đi hết rừng trúc rồi tự qua Cổ Tự. */

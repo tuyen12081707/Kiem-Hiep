@@ -7,7 +7,7 @@ import type { Actor } from '../entities/Actor';
 import type { Enemy } from '../entities/EnemyFactory';
 import type { Held } from '../fx/SpellFx';
 import type { GameContext } from '../game/context';
-import { PathArts } from './PathArts';
+import { PathArts, type ArtKit } from './PathArts';
 
 type Hit = { damage: number; posture: number; knockback?: number };
 const spec = (id: string, h: Hit, hitStop = 0): StrikeSpec => ({ id, kind: 'normal', damage: h.damage, posture: h.posture, knockback: h.knockback ?? 0.6, hitStop, ranged: true });
@@ -42,12 +42,15 @@ export class ArtSystem {
   private readonly q = new THREE.Vector3();
   /** Bí kỹ riêng của bốn đường tu. */
   private readonly paths: PathArts;
+  /** Đồ nghề cho PathArts và ArmsArts mượn. */
+  readonly kit: ArtKit;
   constructor(private readonly ctx: GameContext) {
-    this.paths = new PathArts(ctx, {
+    this.kit = {
       after: (t, run, breaks) => this.after(t, run, breaks), targets: (r) => this.targets(r), spot: (r, a) => this.spot(r, a), cast: (c, t, a) => this.cast(c, t, a),
       strikeAt: (x, z, r, s, mul, c, loud) => this.strikeAt(x, z, r, s, mul, c, loud), chillFor: (e) => { this.chill.set(e, this.clock + CHILL.time); }, hot: (e) => HOT[e],
       wisp: (pos, vel, target, life, wait, spec, mul, color, beast) => { const { spells } = this.ctx; this.seekers.push({ sword: beast ? -1 : spells.take(color), paper: beast ? spells.beast(beast, color, beast === 'fox' ? 0.95 : 0.42) : null, pos, vel, target, life, wait, spec, mul, blast: 0, color }); this.trace(pos, target ?? undefined, vel.length(), wait, color); },
-    });
+    };
+    this.paths = new PathArts(ctx, this.kit);
   }
 
   /** Đang vận công, chưa phóng ra. */

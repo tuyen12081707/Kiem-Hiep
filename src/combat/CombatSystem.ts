@@ -44,7 +44,10 @@ export class CombatSystem {
         atk.hit.add(f);
         this.point.set((s.t1.x + f.pos.x) / 2, Math.min(y1, Math.max(y0, (s.t1.y + s.b1.y) / 2)), (s.t1.z + f.pos.z) / 2);
         if (atk.def.id === 'execute') this.execute(f as Enemy, this.point);
-        else if (this.strike(a, f, { ...atk.def, ranged: false }, atk.def.damage, this.point) === 'hit' && a === this.ctx.player) this.ctx.skills.arts.onMeleeHit(f);
+        else {
+          const { player, skills } = this.ctx, mine = a === player, first = atk.hit.size === 1, k = mine ? skills.arms.swing(atk.def, f) : 1;
+          if (this.strike(a, f, { ...atk.def, ranged: false }, atk.def.damage * k, this.point) === 'hit' && mine) { skills.arts.onMeleeHit(f); skills.arms.onMelee(atk.def, first); }
+        }
         break;
       }
     }

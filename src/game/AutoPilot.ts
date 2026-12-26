@@ -1,3 +1,4 @@
+import type { ArmsId } from '../core/arms';
 import { SKILLS } from '../core/balance';
 import { wrapAngle } from '../core/math';
 import { routeOn, siteAt, type SiteId } from '../core/sites';
@@ -12,6 +13,8 @@ import type { GameContext } from './context';
 export interface PilotHost extends GameContext { readonly state: string; readonly encounters: Encounters; readonly tower: Tower | null; readonly town: unknown; readonly inCombat: boolean }
 /** Tay lái tự động. miss: phần đòn địch mà nó phản xạ không kịp, để treo máy không bao giờ hơn người chơi giỏi. */
 export const PILOT = { miss: 0.34, react: 0.13, /** Người chơi buông tay chừng này giây thì lái tiếp. */ yield: 1.4, drink: 0.38, /** Dưới mức này thì ngồi thiền trước khi đi tiếp. */ rest: 0.62, restTo: 0.96, /** Bảng kết quả tự bấm sau chừng này giây. */ board: 4, /** Thua liền chừng này lượt thì dừng. */ giveUp: 14 } as const;
+/** Khoảng cách nên dùng E (từ, tới) và tầm của R. Cung và trượng dùng E để thoát khi bị áp sát. */
+const REACH: Record<ArmsId, readonly [number, number, number]> = { kiem: [4.5, 9, 9], thuong: [3.5, 9, 4.2], trong: [3, 7, 9], song: [2.5, 10, 7], cung: [-1, 3.6, 14], truong: [-1, 3.2, 12], phi: [1, 7.5, 11] };
 
 /**
  * Tự động đánh: đọc trận đang diễn ra rồi bấm đúng những nút người chơi có, qua InputManager.
@@ -98,9 +101,11 @@ export class AutoPilot {
     const ready = (id: keyof typeof SKILLS, keep = 0): boolean => cd[id] <= 0 && me.mp >= SKILLS[id].mp * me.costMul + keep;
     if (foe.hp < me.attackPower * 1.4 && !foe.def.boss && foe.hp < foe.maxHp * 0.3) return null;
     if (d < 11 && Math.random() < 0.55) for (let i = 0; i < SLOTS.length; i++) { const id = me.carried[i]; if (id && ready(id) && (many || SKILLS[id].cooldown < 9)) return SLOTS[i]; }
-    if (many && d < 9 && me.skills.has('swords') && ready('swords')) return 'swords';
-    if (me.skills.has('wave') && d < 10 && ready('wave') && spare > 0.3) return 'wave';
-    if (!me.arms.shots && me.skills.has('dash') && d > 4.5 && d < 9 && ready('dash', 10)) return 'dash';
+    // Tầm hữu hiệu của E và R khác nhau theo binh khí
+    const [near, far, ult] = REACH[me.arms.id];
+    if (many && d < ult && me.skills.has('swords') && ready('swords')) return 'swords';
+    if (me.skills.has('wave') && d < (me.arms.wave.shot ? 10 : 4.4) && ready('wave') && spare > 0.3) return 'wave';
+    if (me.skills.has('dash') && d > near && d < far && ready('dash', 10)) return 'dash';
     return null;
   }
   /** Đòn sắp trúng, đạn sắp tới, vòng sắp nổ dưới chân: đỡ hoặc né. */

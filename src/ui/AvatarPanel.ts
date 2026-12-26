@@ -2,7 +2,8 @@ import { TOUCH } from '../engine/device';
 import { cleanName, ODD_ROOTS, PATHS, PATH_IDS, buildMods, randomName, rollRoots, ROOT_BONUS, rootName, type PathId, type Roots } from '../core/build';
 import { ELEMENT_INFO } from '../core/balance';
 import { radarSvg } from './radar';
-import { PATH_ICONS, TOUCH_ICONS } from './icons';
+import { artText } from '../core/balance';
+import { iconFor, PATH_ICONS, slotClass, TOUCH_ICONS } from './icons';
 import { BEARDS, BROWS, defaultAvatar, FACE_LABELS, HAIR_NAMES, HAIR_STYLES, MARKS, FREE_OUTFITS, OUTFITS, PALETTES, PRESETS, randomAvatar, REGALIA_NAMES, type Avatar } from '../entities/Avatar';
 import { LOOKS, robeLook, type LookId } from '../core/rank';
 
@@ -168,7 +169,10 @@ export class AvatarPanel {
   }
   private bio(d: (typeof HEROES)[number]): HTMLElement {
     const bio = h('div', 'bio'); bio.setAttribute('role', 'status'); bio.append(h('b', '', d.name), h('small', '', d.title), h('p', '', d.line));
-    const arms = ARMS[d.arms], p = h('p', 'arms'); p.append(h('i', '', arms.name), ` ${arms.desc}`); bio.append(p);
+    const arms = ARMS[d.arms], p = h('p', 'arms'); p.append(h('i', '', arms.name), ` ${arms.desc}`);
+    const t = h('p', 'arms trait-text'); t.append(h('i', '', arms.trait.name), ` ${arms.trait.desc}`);
+    const kit = h('div', 'kit'); kit.innerHTML = (['combo', 'wave', 'dash', 'swords'] as const).map((id) => `<div title="${artText(arms, id).desc}"><div class="slot small ${slotClass(id, d.arms)}">${iconFor(id, d.arms)}</div><span>${artText(arms, id).name}</span></div>`).join('');
+    bio.append(p, t, kit);
     return bio;
   }
   private toLook(): void { this.choosing = false; this.preview(false); this.cb.view({ close: !READY_MADE, hero: false }); this.render(); }

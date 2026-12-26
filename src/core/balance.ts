@@ -1,4 +1,4 @@
-import { ARMS, ARMS_IDS, type ArmsId } from './arms';
+import { ARMS, armsArt, ARMS_IDS, type ArmsDef, type ArmsId } from './arms';
 import type { ArtId, AttackDef, Element, EnemyDef, EnemyKind, MoveId, PathArtId, SkillId, UpgradeId } from './types';
 import { atk } from './attack';
 import { VILLAINS } from './villains';
@@ -310,7 +310,7 @@ export const MOVES: Record<MoveId, MoveDef> = {
   dashBack: { id: 'dashBack', name: 'Kim Thiền Thoát Xác', input: 'Lùi + E', skill: 'dash', mp: 14, cooldown: 4, desc: 'Rút lui để lại tàn ảnh, tàn ảnh nổ tung sau nửa giây.' },
   comboWave: { id: 'comboWave', name: 'Khai Thiên Trảm', input: 'Chuột trái, Chuột trái, Q', skill: 'wave', mp: 22, cooldown: 5, desc: 'Kết liên hoàn bằng một đạo kiếm khí khổng lồ.' },
   airStrike: { id: 'airStrike', name: 'Lạc Nhạn Kích', input: 'Nhảy, Chuột trái', skill: 'combo', mp: 0, cooldown: 1, desc: 'Từ trên không cắm kiếm xuống, chấn động quanh điểm rơi.' },
-  dodgeStrike: { id: 'dodgeStrike', name: 'Hồi Mã Thương', input: 'Né, Chuột trái', skill: 'combo', mp: 0, cooldown: 0.8, desc: 'Vừa né xong lập tức đâm trả.' },
+  dodgeStrike: { id: 'dodgeStrike', name: 'Hồi Thân Kiếm', input: 'Né, Chuột trái', skill: 'combo', mp: 0, cooldown: 0.8, desc: 'Vừa né xong lập tức đâm trả.' },
   counter: { id: 'counter', name: 'Phản Kiếm', input: 'Đỡ trúng, Chuột trái', skill: 'combo', mp: 0, cooldown: 0.5, desc: 'Vừa đỡ hoặc gạt được đòn, chém trả một nhát rất nặng.' },
   swordShield: { id: 'swordShield', name: 'Kiếm Liên Hộ Thân', input: 'Lùi + R', skill: 'swords', mp: 26, cooldown: 13, desc: 'Mười linh kiếm xoay quanh thân, chém địch áp sát và chặn ám khí.' },
   swordLance: { id: 'swordLance', name: 'Nhất Kiếm Khai Sơn', input: 'Trái / Phải + R', skill: 'swords', mp: 32, cooldown: 10, desc: 'Hợp vạn kiếm làm một, cự kiếm từ trời bổ xuống mục tiêu.' },
@@ -350,6 +350,61 @@ export const MOVE_ATTACKS = {
   dodgeStrike: atk({ id: 'dodgeStrike', clip: 'thrust', windup: 0.1, active: 0.14, recovery: 0.26, damage: 1.5, posture: 18, lunge: 4.2, hitStop: 0.07, knockback: 3, bladeRadius: 0.5 }),
   counter: atk({ id: 'counter', clip: 'slash3', windup: 0.09, active: 0.16, recovery: 0.28, damage: 2.1, posture: 32, lunge: 2.6, hitStop: 0.1, knockback: 4.5, bladeRadius: 0.75 }),
 } satisfies Partial<Record<MoveId, AttackDef>>;
+/** Tiến + Q và Ngang + Q của ba binh khí cận chiến còn lại, đuôi mã là tên binh khí. */
+export const ARMS_STRIKES: Partial<Record<ArmsId, Record<'waveFwd' | 'waveSide', AttackDef>>> = {
+  thuong: {
+    waveFwd: atk({ id: 'waveFwd_thuong', clip: 'thrust', windup: 0.2, active: 0.22, recovery: 0.32, damage: 2.6, posture: 32, lunge: 4.4, hitStop: 0.09, knockback: 7, bladeRadius: 0.7 }),
+    waveSide: atk({ id: 'waveSide_thuong', clip: 'spin', windup: 0.16, active: 0.36, recovery: 0.28, damage: 1.9, posture: 24, lunge: 0, hitStop: 0.05, knockback: 7, bladeRadius: 1.35 }),
+  },
+  trong: {
+    waveFwd: atk({ id: 'waveFwd_trong', clip: 'chop', windup: 0.32, active: 0.16, recovery: 0.4, damage: 3.5, posture: 58, lunge: 3.4, hitStop: 0.14, knockback: 8, bladeRadius: 0.85 }),
+    waveSide: atk({ id: 'waveSide_trong', clip: 'spin', windup: 0.22, active: 0.42, recovery: 0.34, damage: 2.5, posture: 38, lunge: 0, hitStop: 0.08, knockback: 7, bladeRadius: 1.5 }),
+  },
+  song: {
+    waveFwd: atk({ id: 'waveFwd_song', clip: 'doubleStab', windup: 0.1, active: 0.2, recovery: 0.2, damage: 2.3, posture: 22, lunge: 6, hitStop: 0.06, knockback: 3, bladeRadius: 0.6 }),
+    waveSide: atk({ id: 'waveSide_song', clip: 'spin', windup: 0.08, active: 0.24, recovery: 0.18, damage: 1.6, posture: 16, lunge: 0, hitStop: 0.04, knockback: 3, bladeRadius: 1.05 }),
+  },
+};
+/** Cơ chế và ba chiêu Q E R riêng của từng binh khí, xử lý ở combat/ArmsArts.ts. Trường kiếm dùng WAVE, DASH, SWORDS. */
+export const ARMS_ART = {
+  kiem: { stacks: 3, boost: 1.5 },
+  thuong: {
+    tip: 1.3, hug: 0.85, /** Khoảng hở tới mép địch: ngoài mốc này là mũi thương, trong mốc kia là bị áp sát. */ far: 1.15, near: 0.75,
+    flurry: { count: 7, first: 0.14, interval: 0.062, reach: 5.2, width: 0.5, fan: 0.62, damage: 0.19, posture: 4, knockback: 1 },
+    charge: { distance: 8.4, time: 0.3, iframes: 0.3, width: 1.5, damage: 1.35, posture: 18, knockback: 5 },
+    plant: { delay: 0.42, rings: 3, step: 1.75, interval: 0.14, damage: 2.9, posture: 24, knockback: 6 },
+    lance: { reach: 8, width: 0.8, damage: 2.3, posture: 24, knockback: 5 }, heaven: { reach: 12, width: 1.5, damage: 3.5, posture: 42, knockback: 8 },
+  },
+  trong: {
+    reduce: 0.2, charge: { distance: 7, time: 0.42, width: 1.7, damage: 1.5, posture: 34, knockback: 7, reduce: 0.7 },
+    leap: { delay: 0.5, range: 12, outer: 5, inner: 2.4, damage: 3, core: 3.6, posture: 40, knockback: 8 }, quake: { radius: 3.4, damage: 2.3, posture: 34, knockback: 7 },
+  },
+  song: {
+    stack: 0.05, max: 5, hold: 1.8, back: 1.25, blink: { range: 11, delay: 0.08, damage: 1.3, posture: 12, knockback: 1, iframes: 0.32 },
+    dance: { hits: 8, first: 0.12, interval: 0.105, range: 7.5, damage: 0.85, last: 2.4, posture: 7, knockback: 0.5 }, side: 3.4,
+  },
+  cung: {
+    draw: { time: 0.75, gain: 1.6, from: 0.18, speed: 41, radius: 0.62 },
+    hop: { distance: 5.4, time: 0.42, rise: 4.4, iframes: 0.26, first: 0.09, interval: 0.09, count: 3, damage: 0.68, posture: 7 },
+    rain: { range: 15, radius: 4.2, first: 0.5, interval: 0.17, count: 17, damage: 0.36, posture: 4 },
+    chain: { count: 5, first: 0.12, interval: 0.065, damage: 0.6, posture: 7 }, side: { count: 3, damage: 0.78, posture: 8 },
+  },
+  truong: {
+    marks: 3, hold: 5, burst: { radius: 2.3, damage: 0.55, posture: 10, knockback: 2 },
+    blink: { distance: 7.4, iframes: 0.3, fuse: 0.5, radius: 2.9, damage: 1.8, posture: 18, knockback: 6 },
+    taiji: { range: 14, radius: 4.6, first: 0.4, interval: 0.19, count: 8, pull: 6, tick: 0.28, damage: 4, posture: 44, knockback: 6 },
+    pillars: { count: 5, first: 0.16, interval: 0.07, step: 1.7, radius: 1.45, damage: 0.95, posture: 11, knockback: 2 }, side: { count: 4, damage: 0.55, posture: 6 },
+  },
+  phi: {
+    keep: 8, life: 11, pick: 1.35, refund: 0.55, mp: 2.5,
+    dash: { distance: 4.8, time: 0.24, iframes: 0.26, damage: 1, posture: 9, radius: 0.75, speed: 18, life: 0.48 },
+    recall: { count: 12, first: 0.34, interval: 0.028, speed: 25, damage: 0.6, posture: 5, radius: 0.55 },
+    needle: { count: 3, gap: 0.55, damage: 1.05, posture: 11 }, ring: { count: 13, damage: 0.55, posture: 6 },
+  },
+} as const;
+/** Tên chiêu theo binh khí đang cầm. */
+export const artText = (a: ArmsDef, id: SkillId): { name: string; desc: string } => armsArt(a, id) ?? SKILLS[id];
+export const moveText = (a: ArmsDef, id: MoveId): { name: string; desc: string } => a.moves[id] ?? MOVES[id];
 
 export const ENEMIES: Record<EnemyKind, EnemyDef> = {
   bandit: {

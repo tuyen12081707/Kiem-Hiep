@@ -13,7 +13,7 @@ import { at, merge, type Part } from './parts';
 import { CLIPS, GUARD, JOINTS, POSE_SIZE, STAND, type ClipKey, type JointName, type PoseKey } from './clips';
 
 /** held: vũ khí đã liền trong mẫu. */
-export type WeaponKind = 'held' | 'staff' | 'fan' | 'knives' | 'jian' | 'sword' | 'saber' | 'bow' | 'yumi' | 'daggers' | 'gauntlets' | 'demonSword' | 'spear' | 'scythe' | 'greatsword';
+export type WeaponKind = 'held' | 'staff' | 'fan' | 'knives' | 'jian' | 'sword' | 'saber' | 'bow' | 'yumi' | 'daggers' | 'gauntlets' | 'demonSword' | 'spear' | 'lance' | 'scythe' | 'greatsword';
 export interface RigStyle {
   model: ModelId;
   /** Các phần tùy chọn trong GLB cần bật, ví dụ 'hair:topknot', 'gear:hat'. */
@@ -393,6 +393,12 @@ export class CharacterRig {
         add(R, at(bladeGeometry(0.44, 0.038, 0.009, 0), 0, y, 0.84), this.bladeMaterial);
         add(R, merge([[at(new THREE.ConeGeometry(0.06, 0.2, 9), 0, y - 0.05, 0.72, 0.35), trim]]), cloth);
         return 1.28;
+      case 'lance':
+        // Thương của người chơi: tay cầm lùi về sau, mũi vươn xa hơn thương của địch
+        add(R, merge([[at(new THREE.CylinderGeometry(0.015, 0.018, 1.95, 8), 0, y, 0.32, Math.PI / 2), 0x4a1c14], [at(new THREE.CylinderGeometry(0.028, 0.02, 0.1, 8), 0, y, 1.29, Math.PI / 2), trim], [at(new THREE.CylinderGeometry(0.021, 0.021, 0.05, 8), 0, y, 0.24, Math.PI / 2), trim], [at(new THREE.ConeGeometry(0.024, 0.12, 6), 0, y, -0.7, -Math.PI / 2), trim]]), metal);
+        add(R, at(bladeGeometry(0.46, 0.042, 0.01, 0), 0, y, 1.32), this.bladeMaterial);
+        this.cloths.push(tassel(0xc0281c, 0.24, R, new THREE.Vector3(0, y, 1.22), depth, { rim: s.rim, dissolve: this.dissolve, flash: this.flash, nearFade: true }));
+        return 1.75;
       case 'scythe':
         add(R, merge([[at(new THREE.CylinderGeometry(0.016, 0.02, 1.9, 8), 0, y, -0.12, Math.PI / 2), 0x241a22], [at(new THREE.SphereGeometry(0.04, 10, 8), 0, y, 0.82), trim], [at(new THREE.ConeGeometry(0.026, 0.14, 6), 0, y, -1.12, -Math.PI / 2), trim]]), metal);
         // Lưỡi cong chìa xuống từ đầu cán
@@ -448,6 +454,7 @@ export class CharacterRig {
     for (const i of WRAPPED) this.from[i] = wrapAngle(this.from[i]);
     this.clip = clip;
     this.t = 0;
+    this.frozen = false;
     this.w = Math.max(0.001, windup); this.a = Math.max(0.001, active); this.r = Math.max(0.001, recovery);
     this.hold = false;
     this.blendT = 0;
@@ -483,10 +490,11 @@ export class CharacterRig {
   bank = 0;
   setGlow(boost: number): void { this.glowBoost = boost; }
 
+  /** Dừng clip ở cuối pha chuẩn bị, để kéo dây cung. */ frozen = false;
   update(dt: number, m: Locomotion): void {
     this.prev.set(this.pose);
     this.time += dt;
-    this.t += dt;
+    this.t = this.frozen && this.clip ? Math.min(this.t + dt, this.w * 0.98) : this.t + dt;
     if (this.clip && !this.hold && this.t >= this.w + this.a + this.r) this.stop();
     if (this.clip) this.sampleClip(this.clip); else this.locomotion(dt, m);
     if (this.clip === 'levitate') this.target[BY] += Math.sin(this.time * 1.7) * 0.06;

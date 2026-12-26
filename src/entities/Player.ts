@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ARMS, type ArmsDef } from '../core/arms';
 import { HEROES } from '../core/heroes';
 import { buildMods, CRIT_BASE, newBuild, rootBonus, type Build, type Mods, type TalentId } from '../core/build';
-import { COUNTER, COUNTERS, ART, ART_IDS, type Loadout, type SlotArt, CANCEL, COMBAT, DASH, ELEMENTS, ELEMENT_INFO, MEDITATE, MOVE, PLAYER, PLAYER_EXECUTE, POWER, REALM, REALMS, SKILLS, UPGRADES, UPGRADE_IDS } from '../core/balance';
+import { ARMS_ART, COUNTER, COUNTERS, ART, ART_IDS, type Loadout, type SlotArt, CANCEL, COMBAT, ELEMENTS, ELEMENT_INFO, MEDITATE, MOVE, PLAYER, PLAYER_EXECUTE, POWER, REALM, REALMS, SKILLS, UPGRADES, UPGRADE_IDS } from '../core/balance';
 import { clamp, clamp01, damp, wrapAngle } from '../core/math';
 import { insight, LEVEL, levelOf, masteryExtra, masteryHaste, masteryPower, rankOf, stepOf } from '../core/level';
 import { act, fits, heroMods, HOLD_KEYS, newHoldings, riseBlock, type Act, type Hero, type Holdings, type Reply } from '../core/hero';
@@ -156,7 +156,7 @@ export class Player extends Actor {
   get insight(): number { return insight({ realm: this.realm, tu: this.hold.tu, arts: this.hold.arts }); }
   rank(id: SkillId): number { return rankOf(this.hold.arts, id); }
   /** Uy lực tuyệt kỹ đã nhân trọng của chiêu. */
-  powerOf(id: SkillId): number { return this.skillPower * masteryPower(this.rank(id)); }
+  powerOf(id: SkillId): number { return this.skillPower * masteryPower(this.rank(id)) * (id === 'wave' ? this.ctx.skills.arms.boost : 1); }
   hasteOf(id: SkillId): number { return this.cooldownMul * masteryHaste(this.rank(id)); }
   extraOf(id: SkillId): number { return masteryExtra(this.rank(id)); }
   /** Thần thông đang mang theo. */
@@ -240,6 +240,7 @@ export class Player extends Actor {
     this.invuln = Math.max(this.invuln, 0.12);
     this.yaw = this.yawTo(src.pos);
     this.rig.playFor('parry', 0.3);
+    this.ctx.skills.arms.onParry();
   }
   /** Nhát chém đang vung chém rơi được tên bắn tới trước mặt. */
   private cutShots(): void {
@@ -281,7 +282,7 @@ export class Player extends Actor {
   override limitDamage(d: number, src: Actor | null = null): number {
     if (this.ctx.skills.aides.block(src)) { this.spared = true; this.invuln = Math.max(this.invuln, COMBAT.hurtInvuln); return 0; }
     this.shieldWait = POWER.shield.delay;
-    d = Math.max(1, Math.round(d * (1 - this.mods.reduce) * (this.ctx.cave?.guard ?? 1)));
+    d = Math.max(1, Math.round(d * (1 - this.mods.reduce) * (this.ctx.cave?.guard ?? 1) * (this.ctx.skills.arms.ramming ? 1 - ARMS_ART.trong.charge.reduce : this.solid ? 1 - ARMS_ART.trong.reduce : 1)));
     if (this.bell > 0) {
       const a = Math.min(this.bell, d);
       this.bell -= a; d -= a;
@@ -307,13 +308,15 @@ export class Player extends Actor {
     this.ctx.events.emit('notice', { text: 'Nguyên Anh tái sinh', tone: 'gold' });
     return this.hp - Math.round(this.maxHp * POWER.rebirthHp);
   }
+  /** Bá thể của trọng khí: đang vung thì đòn thường không làm khựng. */
+  private get solid(): boolean { return this.arms.id === 'trong' && (this.attack !== null || this.ctx.skills.arms.ramming); }
   /** Đòn vừa rồi có vật chặn thay, không bị khựng. */
   private spared = false;
   onHurt(_from: THREE.Vector3, _damage: number, heavy: boolean): void {
     if (this.spared) { this.spared = false; return; }
     this.invuln = Math.max(this.invuln, COMBAT.hurtInvuln);
     this.ctx.sound('hurt');
-    if ((this.armor || (this.mods.steady > 0 && this.attack)) && !heavy) return;
+    if ((this.armor || this.solid || (this.mods.steady > 0 && this.attack)) && !heavy) return;
     this.interrupt();
     this.hurtT = COMBAT.hurtTime * (heavy ? 1.35 : 1);
     this.rig.playFor('hurt', this.hurtT + 0.1);
@@ -426,7 +429,7 @@ export class Player extends Actor {
   protected override limitLunge(d: number): number {
     for (const e of this.ctx.enemies) {
       if (!e.alive) continue;
-      const dist = this.distTo(e.pos), gap = this.radius + e.radius + 0.35;
+      const dist = this.distTo(e.pos), gap = this.radius + e.radius + this.arms.gap;
       if (dist < gap + d && Math.abs(wrapAngle(this.yawTo(e.pos) - this.yaw)) < 0.8) return Math.max(0, dist - gap);
     }
     return d;
@@ -528,7 +531,8 @@ export class Player extends Actor {
     if (canCancel && input.peek('dash')) {
       input.consume('dash');
       if (this.state === 'fly') this.land();
-      if (!move('dash') && skills.startDash(yawOf(input.directionAt('dash')))) { this.state = 'cast'; this.stateT = DASH.time; this.guarding = false; }
+      const d = input.directionAt('dash'), busy = move('dash') ? 0 : skills.startDash(yawOf(d), moving || !!(d.f || d.r));
+      if (busy) { this.state = 'cast'; this.stateT = busy; this.guarding = false; }
     }
     if (open && dodgeOpen) {
       const k = SLOTS.findIndex((a) => input.consume(a)), art = k < 0 ? null : this.carried[k];
@@ -549,7 +553,9 @@ export class Player extends Actor {
     if (this.attack) {
       if (executing && this.executeTarget?.alive) this.yaw = this.yawTo(this.executeTarget.pos);
       const id = this.attack.def.id;
-      const ev = this.tickAttack(dt);
+      // Người cầm cung giữ nút: dừng ở pha kéo dây tới khi buông
+      const held = skills.arms.draw(dt), ev = held ? null : this.tickAttack(dt);
+      this.rig.frozen = held;
       skills.moves.onPhase(id, ev);
       if (this.attack?.phase === 'active' && !this.ctx.duel && !this.attack.def.projectile) this.cutShots();
       if (ev === 'active') { if (this.attack?.def.projectile) skills.loose(this.attack.def); skills.arts.onSwing(); if (id.startsWith('combo3')) skills.arts.onComboFinish(); }

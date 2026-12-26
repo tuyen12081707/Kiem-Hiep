@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MOVE, MOVE_ATTACKS, MOVE_IDS, MOVES } from '../core/balance';
+import { ARMS_ART, ARMS_STRIKES, MOVE, MOVE_ATTACKS, MOVE_IDS, MOVES, moveText } from '../core/balance';
 import { clamp01, TAU } from '../core/math';
 import type { MoveId, StrikeSpec } from '../core/types';
 import { hotColor } from './ArtSystem';
@@ -38,13 +38,16 @@ export class MoveSystem {
     player.mp -= m.mp * player.costMul;
     this.cooldowns[id] = m.cooldown * player.hasteOf(m.skill);
     this.last = id;
-    events.emit('skill', { id: m.skill, name: m.name, element: player.element });
+    events.emit('skill', { id: m.skill, name: moveText(player.arms, id).name, element: player.element });
     player.cancelAttack();
     player.guarding = false;
+    const { arms } = this.ctx.skills, strikes = ARMS_STRIKES[player.arms.id];
+    if (m.skill === 'wave') arms.spendIntent();
+    if (arms.move(id, (dist, time) => this.move(wishYaw, dist, time))) return true;
     switch (id) {
       case 'waveFwd':
         player.aimAssist(8.5);
-        player.startAttack(MOVE_ATTACKS.waveFwd, player.attackSpeed);
+        player.startAttack(strikes?.waveFwd ?? MOVE_ATTACKS.waveFwd, player.attackSpeed);
         player.rig.setGlow(3);
         vfx.ghost(player.rig, this.hot, 0.45);
         vfx.dust(player.pos.x, player.pos.y, player.pos.z, 10, 1.8, DUSTY, 0.3);
@@ -54,13 +57,13 @@ export class MoveSystem {
         break;
       case 'waveSide':
         player.aimAssist(5);
-        player.startAttack(MOVE_ATTACKS.waveSide, player.attackSpeed);
-        this.move(wishYaw, MOVE.sideStep.distance, MOVE.sideStep.time);
+        player.startAttack(strikes?.waveSide ?? MOVE_ATTACKS.waveSide, player.attackSpeed);
+        this.move(wishYaw, player.arms.id === 'song' ? ARMS_ART.song.side : MOVE.sideStep.distance, MOVE.sideStep.time);
         player.rig.setGlow(2.5);
         this.ctx.sound('slashHeavy');
         break;
       case 'waveBack':
-        player.aimAssist(16, cam.yaw);
+        this.ctx.skills.takeAim(16, cam.yaw);
         player.beginCast(MOVE.backflip.time + 0.1);
         player.invuln = Math.max(player.invuln, MOVE.backflip.iframes);
         player.vy = MOVE.backflip.hop;
@@ -86,9 +89,9 @@ export class MoveSystem {
         this.ctx.sound('dash');
         break;
       case 'comboWave':
-        player.aimAssist(16);
+        this.ctx.skills.takeAim(16);
         player.beginCast(MOVE.heaven.cast, true);
-        player.rig.play('slash3', MOVE.heaven.release * 0.9, 0.12, MOVE.heaven.cast - MOVE.heaven.release);
+        player.rig.play(player.arms.shots ? player.arms.clips[2] : 'slash3', MOVE.heaven.release * 0.9, 0.12, MOVE.heaven.cast - MOVE.heaven.release);
         player.rig.setGlow(5);
         this.release = { id, t: MOVE.heaven.release };
         vfx.aura(player.pos, this.hot, 26, 1.6, true);
@@ -128,7 +131,7 @@ export class MoveSystem {
   onPhase(id: string, phase: 'windup' | 'active' | 'recovery' | 'end' | null): void {
     if (!phase) return;
     const { player, vfx, cam } = this.ctx;
-    if (id === 'waveSide' && phase === 'active') {
+    if (id.startsWith('waveSide') && phase === 'active') {
       vfx.ring(player.pos.x, player.pos.y + 0.05, player.pos.z, 3.4, this.hot, 0.45);
       vfx.dust(player.pos.x, player.pos.y, player.pos.z, 14, 2.6, DUSTY, 0.32);
       cam.shake(0.16);
@@ -152,7 +155,10 @@ export class MoveSystem {
   }
   private fire(id: 'waveBack' | 'comboWave'): void {
     const { player, projectiles, vfx, cam, world } = this.ctx;
-    const n = id === 'waveBack' ? MOVE.crescents.count : 1, d = id === 'waveBack' ? MOVE.crescents : MOVE.heaven, sp = id === 'waveBack' ? MOVE.crescents.spread : 0;
+    // Binh khí khác bắn thứ của mình thay cho kiếm khí
+    const own = id === 'waveBack' ? player.arms.back : player.arms.heaven, big = id === 'comboWave';
+    if (own) this.ctx.skills.scatter(own.shot, { ...(big ? HEAVEN : CRESCENT), posture: own.posture, knockback: own.shot.count > 3 ? 1.2 : big ? HEAVEN.knockback : CRESCENT.knockback }, own.damage * player.powerOf('wave'));
+    const n = own ? 0 : id === 'waveBack' ? MOVE.crescents.count : 1, d = id === 'waveBack' ? MOVE.crescents : MOVE.heaven, sp = id === 'waveBack' ? MOVE.crescents.spread : 0;
     for (let i = 0; i < n; i++) {
       const yaw = player.yaw + (n > 1 ? (i / (n - 1) - 0.5) * sp : 0);
       const from = new THREE.Vector3(player.pos.x + Math.sin(yaw) * 0.8, player.pos.y + 1.05, player.pos.z + Math.cos(yaw) * 0.8);

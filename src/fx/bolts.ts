@@ -31,4 +31,6 @@ export function buildBolt(kind: BoltKind): THREE.Group {
   g.userData.col = col.value;
   return g;
 }
+/** Hình và chất liệu của phi đao, dùng lại cho đao cắm đất. */
+export const knifeParts = (): { geometry: THREE.BufferGeometry; material: THREE.Material } => { const k = (kit ??= build()); return { geometry: k.knife, material: k.steel }; };
 export const tint = (g: THREE.Object3D, c: THREE.Color): void => { (g.userData.col as THREE.Color).copy(c); };
