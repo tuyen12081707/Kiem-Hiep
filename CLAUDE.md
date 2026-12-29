@@ -23,6 +23,8 @@ Kẻ địch cũng dùng mẫu làm sẵn: `ready_bandit`, `ready_archer`, `read
 | `node tools/harness/daotu.mjs` | Con đường tu luyện, linh căn, thiên phú, độ kiếp |
 | `npm run pk` | Máy chủ giả lập cho tỷ thí (Java 21). Bản dev tự nối vào |
 | `node tools/harness/pk.mjs [danh\|mang]` | Hai trình duyệt đấu nhau thật qua máy chủ giả lập, cần `npm run pk` đang chạy. Hoặc `npm run harness pk`. `PK_LIVE=1`: qua máy chủ thật |
+| `node tools/harness/vando.mjs [chinh\|rac\|man]` | Trận tỷ thí có giờ: đếm ngược, mốc hạ, hết giờ, Nhất Kiếm, đổi chủ phòng, thẻ rác, bố cục. Cần `npm run pk`. Mỗi lần chạy nạp `database.rules.json` vào máy giả lập |
+| `node tools/harness/vodai.mjs [mep\|chon\|doi\|ban\|man]` | Không ai rơi khỏi sân, chọn và đổi người xuất chiến, bảng kết quả, bố cục. Cần `npm run pk` |
 | `node tools/harness/pkarms.mjs [cung]` | Tỷ thí bằng từng binh khí: mọi chiêu trúng được người thật và không hạ gục ngay. Cần `npm run pk` |
 | `npm run harness so` | Sổ tu sĩ: ghi đá, chống sửa số, mất mạng gửi bù, đổi máy |
 | `npm run harness town` | Tiên Thành: gặp nhau, chat, chặn, mời tỷ thí. Cần `npm run pk` |
@@ -37,7 +39,13 @@ Kẻ địch cũng dùng mẫu làm sẵn: `ready_bandit`, `ready_archer`, `read
 | `npm run harness arms auto bando` | Bảy kiểu binh khí, treo máy (phím, tab ẩn, tháp), bản đồ phím M. `node tools/harness/auto.mjs do 1,3 0,14`: đo số lần thua trước khi qua từng bí cảnh theo cảnh giới và nhân vật. `node tools/harness/bando.mjs anh`: chụp bản đồ 12 màn |
 | `HARNESS_URL=<url> node tools/harness/livemoi.mjs` | Bản đã deploy: bản đồ, treo máy, cung thủ. Không để lại sổ thử |
 | `node tools/harness/coche.mjs [cung]` | Cơ chế riêng của bảy binh khí và bộ biểu tượng trên nút. `arms.mjs [cung]`: sát thương Q E R và biến chiêu từng binh khí |
+| `npm run harness chieuq` | Chiêu Q riêng của 30 nhân vật, cả trên dốc, trên không và khi bị ngắt. `node tools/harness/chieuq.mjs han xich`: vài người. `ten`: tên và hình trên mọi bảng. `treo`: treo máy bằng từng người. `doi`: đi bí cảnh chung, cần `npm run pk` |
+| `node tools/harness/pkarms.mjs q [nhân vật]` | Tỷ thí với đủ 30 chiêu Q. `ne [nhân vật]`: chiêu nào cũng né được. Cần `npm run pk`, chạy riêng vì máy quá tải là hỏng oan |
 | `npm run harness camera` | Lăn chuột, chụm hai ngón, camera không chui đất, chơi lại bí cảnh đúng bản đồ |
+| `npm run harness gocnhin` | Góc nhìn thứ ba đo bằng số. Chạy riêng: `node tools/harness/gocnhin.mjs chay [màn]` (va chạm camera, mỗi lượt một màn), `che [màn,...]` (nhà cửa có che người không, 13 màn, thành và động phủ), `khoa`, `theo`, `chuot`, `cham`, `anh [màn,...]`. Không phụ thuộc nhịp máy, trừ `cham` và trận trùm thật trong `khoa` |
+| `node tools/harness/matdat.mjs [khu,khu] [may\|dt]` | Chân có đúng mặt đất được vẽ không, vật đặc có lấn lối đi không, công trình có treo giữa trời không, ở mọi mặt bằng, Tiên Thành và động phủ. Mã khu là mã trong `SITES` (`truc`, `loi`...) và `nha`. Chạy sau mỗi lần sửa cảnh |
+| `node tools/harness/dibo.mjs [bamboo,temple,msong,...]` | Đi bộ thật tới mọi bãi, nhánh, tượng nghỉ, cổng, đẩy ngang trên mọi cây cầu, đo độ khựng của máy quay. `CHI_TIET=1` in chỗ tệ nhất |
+| `node tools/harness/characters.mjs` | Lưới nhân vật, và ở mọi đòn của mọi kiểu người: đế giày không lún, cổ chân không giật, áo choàng không rời thân trên bậc thang. Chạy sau khi sửa `CharacterRig` hoặc `clips.ts` |
 | `npm run harness feel` | Phản kích (`phan`), vùng báo đòn (`vung`), thẻ chúc phúc của tháp (`thap`) |
 | `node tools/harness/gpu.mjs [khu]` | So chi phí GPU của từng phần cảnh trên bản điện thoại |
 | `node tools/harness/facecal.mjs <canonical_face_model.obj> <thư mục ảnh>` | Đo lại `src/assets/face/basis.json`, cần khi đổi hình khuôn mặt trong Blender. Không commit ảnh |
@@ -47,7 +55,7 @@ Kẻ địch cũng dùng mẫu làm sẵn: `ready_bandit`, `ready_archer`, `read
 | `node tools/harness/liveso.mjs <url>` | Bản đã deploy: lập sổ, đổi máy bằng mã, ghé nhà nhau. Mỗi lần chạy để lại 3 sổ thử |
 | `node tools/harness/livequanhe.mjs <url>` | Bản đã deploy: lập tông môn, chat, bái sư, rồi giải tán. Để lại 2 sổ thử |
 | `HARNESS_URL=<url> node tools/harness/livehanhtrinh.mjs` | Bản đã deploy: Tiếp Tục vào màn 4, nhận việc của NPC. Không để lại sổ thử |
-| `npx firebase-tools deploy --only database,auth -P vodai` | Đưa luật võ đài lên máy chủ tỷ thí, chạy sau khi sửa `database.rules.json` |
+| `npx firebase-tools deploy --only database,auth -P vodai` | Đưa luật võ đài lên máy chủ tỷ thí, chạy sau khi sửa `database.rules.json` và trước khi đưa hosting |
 | `npx firebase-tools deploy --only hosting` | Deploy `dist/`, chạy `npm run build` trước |
 | `npm run models` | Dựng lại nhân vật bằng Blender và nén. Cần tệp thân nền, xem đầu `tools/blender/build.sh` |
 
@@ -60,13 +68,15 @@ src/
   main.ts               Điểm vào, báo lỗi nếu không có WebGL 2
   core/
     balance.ts          MỌI thông số cân bằng
+    heroArts.ts         Chiêu Q của từng nhân vật: tên, thông số, tầm
+    bout.ts             Thể lệ trận tỷ thí có giờ
     types.ts            Kiểu dùng chung (AttackDef, EnemyDef, ...)
     math.ts EventBus.ts
   engine/
     GameEngine.ts       Fixed timestep 60 Hz, renderer, composer, hit-stop, slow motion
     InputManager.ts     Phím, chuột, pointer lock, cần gạt và nút ảo, buffer thao tác, tự lưu
     device.ts           Nhận biết màn cảm ứng (TOUCH), đổi tên phím sang tên nút, toàn màn hình
-    CameraRig.ts        Camera góc ba, lock-on, rung, tránh vật cản
+    CameraRig.ts        Camera góc ba: khóa mục tiêu mềm, tự về sau lưng, tránh vật cản, rung
     AudioSynth.ts       Web Audio: nhạc ngũ cung theo trạng thái, gió, hiệu ứng
     SaveStore.ts        Bản lưu có phiên bản và kiểm tra dữ liệu
     ScenePass.ts        Vẽ cảnh có khử răng cưa, tách khỏi hậu kỳ
@@ -79,6 +89,7 @@ src/
     MoveSystem.ts       Biến chiêu theo hướng hoặc nối đòn
     PathArts.ts         Bí kỹ của bốn đường tu
     ArmsArts.ts         Cơ chế, E, R và biến chiêu của từng binh khí
+    HeroArts.ts         Xử lý chiêu Q của từng nhân vật
     ArtSystem.ts        Thần thông, linh kiếm của biến chiêu, lôi kiếp, năng lực cảnh giới khi đánh trúng
     Projectiles.ts      Ám khí và kiếm khí
   entities/
@@ -92,9 +103,12 @@ src/
   vendor/vfx/           Hiệu ứng của 00GameDevs (MIT)
   fx/                   Vệt kiếm, hạt, tàn ảnh, pháp tướng (VfxSystem), kiếm rơi của Boss
     SpellFx.ts          Trận đồ, sét, cột sáng, vòm, linh kiếm instanced, đại thủ ấn, lá phù
+    Forms.ts formShapes.ts  Hình khối của chiêu Q, dựng sẵn   ArenaWall.ts  Kết giới võ đài
   world/
     WorldBuilder.ts     Nạp khu vực, trời, ánh sáng, huyết nguyệt
     Collision.ts        Vật cản tròn/hộp, biên, độ cao mặt đất, raycast
+    footing.ts          Độ cao đi được, lấy từ đúng mặt được vẽ
+    relief.ts           Độ cao của mặt lưới đất đang vẽ, chỉ camera đọc
     kit.ts              Nạp và gắn vật liệu cho bộ cảnh `src/assets/scene`
     areas/              WildLands (mọi màn, bí cảnh và Tiên Thành), Homestead, SelectStage, TitlePeak
   game/
@@ -102,7 +116,7 @@ src/
     Encounters.ts       Kích hoạt trận, kết giới Boss, ghi nhận đã dọn
     AutoPilot.ts        Treo máy, và tự chạy tới chỗ chỉ trên bản đồ
     context.ts          GameContext (hệ thống dùng chung) và GameEvents
-  ui/                   TouchPad (cần gạt và nút ảo), UIManager (DOM), AvatarPanel (màn Dung Mạo), AtlasPanel (Thiên Hạ Đồ ở màn hình chính), MapPanel (bản đồ phím M), FolkPanel (nói chuyện), style.css, icons.ts
+  ui/                   FighterPanel (người xuất chiến), BoutPanel (đồng hồ, kết quả), heroIcons (hình chiêu Q), TouchPad (cần gạt và nút ảo), UIManager (DOM), AvatarPanel (màn Dung Mạo), AtlasPanel (Thiên Hạ Đồ ở màn hình chính), MapPanel (bản đồ phím M), FolkPanel (nói chuyện), style.css, icons.ts
   assets/models/        GLB nhân vật, sinh bằng `npm run models`, không sửa tay
 tools/
   blender/              Script dựng nhân vật và nén GLB
@@ -154,6 +168,18 @@ Quy tắc phụ thuộc: các hệ thống nói chuyện qua `GameContext` và `
 - `adapt()` ghi nấc tải vào `than-kiem-luc.load`, lần sau bắt đầu từ nấc đó lùi một. Mở trang với `?fps` để hiện bảng đo.
 - Bắt buộc xoay ngang: `.turn` (CSS) và `UPRIGHT` (`Game.ts`) dùng chung điều kiện dọc và rộng tối đa 600px, sửa thì sửa cả hai. Cầm dọc thì tự tạm dừng, xoay lại tự chơi tiếp.
 
+### Camera
+
+Số liệu ở `LENS` (`engine/CameraRig.ts`). `cam.yaw` là hướng thật duy nhất, hướng chạy của người chơi tính theo nó.
+
+- Khóa mục tiêu là khóa mềm: có vùng chết và trần tốc độ quay, xoay tay thì được nhường 1 giây (`yield`). Đừng gán thẳng góc về phía địch: địch lao xuyên qua người là hình quay giật.
+- Tự về sau lưng (`follow`) chỉ chạy khi đi ngang hoặc chéo, không chạy khi đi lùi. `behind(yaw)` là nút về sau lưng: Tab khi không có ai để khóa, chạm đúp trên điện thoại.
+- Va chạm: `CollisionWorld.boom` là hàm thuần, chỉ xét mặt đất và `walls`, không xét `blocksCamera` (cờ này giờ chỉ dùng cho `lineClear` và đạn ở `Projectiles.ts`). Đất dâng sau lưng thì nâng góc trước rồi mới kéo gần. Không kéo gần hơn 2.7 m vì gần nữa chính người chơi bị làm mờ.
+- Cần thu êm theo `LENS.reel`. Chỉ khi tay đang hất nhìn lên mới thu gấp (`scoop`, đo ở `look`). Đừng tăng tốc thu theo góc ngẩng: chạy đều lúc đang ngẩng sẽ giật. Camera luôn bị chặn trên mặt sân ngang chân người.
+- Vách dựng đứng: lưới đất đang vẽ có thể phình ra cả mét so với hàm độ cao, nên camera đọc `relief`.
+- Chuột chỉ xoay khi đã khóa con trỏ, đang kéo, hoặc đang giữ phím chạy lúc treo máy (`input.loose`). Vì vậy mọi lối đưa người chơi trở lại `playing` phải gọi `input.requestLock()` trước `play()`, trừ lúc treo máy. Bị từ chối thì phím chạy kế tiếp tự xin lại.
+- Bài kiểm thử muốn xoay camera thì gọi `input.addLook`, đừng giả `mousemove`. `takeLook(dt)` trả phần đã làm mượt; gọi không có `dt` thì trả hết một lần.
+
 ### Nặn mặt theo ảnh
 
 `AvatarPanel` → `ui/faceImport.ts` (đọc ảnh, báo lỗi) → `ui/faceDetector.ts` (MediaPipe Face Landmarker, chỉ tải khi chọn ảnh) → `entities/faceFit.ts` (thuần toán: khớp đầu, trừ nụ cười, giải ra thanh trượt, màu da và tóc).
@@ -186,7 +212,7 @@ Mỗi đòn là một `AttackDef`: **windup → active → recovery** tính bằ
 | Phím | Tên | Nội lực | Hồi chiêu | Điều kiện |
 |---|---|---|---|---|
 | Chuột trái | Liên Hoàn Tam Kiếm | 0 | 0 | Có sẵn |
-| Q | Kiếm Khí Tung Hoành | 16 | 2.2s | 24 Linh Thạch |
+| Q | Mỗi nhân vật một chiêu (xem "Chiêu Q theo nhân vật") | 16 | 2.2s | 24 Linh Thạch |
 | E | Lăng Ba Vi Bộ | 12 | 1.6s | 40 Linh Thạch |
 | R | Vạn Kiếm Quy Tông | 50 | 14s | 70 Linh Thạch, Trúc Cơ |
 
@@ -196,7 +222,7 @@ Phím 1 2 3 4 là bốn ô chiêu, người chơi đặt chiêu nào vào ô nà
 
 ### Kiểu binh khí
 
-`core/arms.ts`: kiếm, thương, trọng khí, song nhận, cung, trượng, phi đao, mỗi nhân vật một kiểu (`arms` trong `HEROES`). Mỗi binh khí có chuỗi chém, cơ chế riêng (`trait`), ba chiêu Q E R, bốn biến chiêu của Q và bộ biểu tượng riêng. Số liệu ở `ARMS_ART`, `ARMS_STRIKES` (`balance.ts`), xử lý ở `combat/ArmsArts.ts` (do `SkillSystem.arms` giữ).
+`core/arms.ts`: kiếm, thương, trọng khí, song nhận, cung, trượng, phi đao, mỗi nhân vật một kiểu (`arms` trong `HEROES`). Mỗi binh khí có chuỗi chém, cơ chế riêng (`trait`), hai chiêu E R, bốn biến chiêu của Q và bộ biểu tượng riêng. Chiêu Q theo nhân vật, không theo binh khí. Số liệu ở `ARMS_ART`, `ARMS_STRIKES` (`balance.ts`), xử lý ở `combat/ArmsArts.ts` (do `SkillSystem.arms` giữ).
 
 | Binh khí | Cơ chế | E | R |
 |---|---|---|---|
@@ -213,6 +239,21 @@ Phím 1 2 3 4 là bốn ô chiêu, người chơi đặt chiêu nào vào ô nà
 - Nút binh khí tròn, màu theo binh khí (`a-*`). Bí kỹ có khung theo đường tu (`p-*`), viền đỏ là ma đạo, viền ngọc là tiên đạo (`d-*`). `tests/arms.test.ts` chặn trùng hình, trùng tên.
 - Kéo và làm chậm phải chừa người chơi khác (`e.remote`).
 - Người chơi có khoảng miễn thương sau mỗi lần trúng, nên chiêu nhiều nhát phải dồn lực vào một nhát khi đánh `e.remote` (xem `skewer`).
+
+### Chiêu Q theo nhân vật
+
+`HERO_ARTS` (`core/heroArts.ts`) giữ tên, lời tả, hệ số từng nhát (`hits`), tầm (`reach`, treo máy đọc qua `reachOf`). `combat/HeroArts.ts` xử lý, `SkillSystem.wave()` gọi `hero.cast()` trước rồi mới tới Q cũ của binh khí. `old: true` (phong, chien, ca) là người dùng Q cũ. Nội lực, hồi chiêu như nhau; biến chiêu vẫn theo binh khí.
+
+- Sức chiêu phải trong ±20% `Q_LEVEL`, `tests/heroArts.test.ts` chặn, cùng với trùng tên, trùng hình, trùng nhãn.
+- `duel`: số nhát tính lên người thật. `late`: số giây đầu chưa tính lên người thật, để kịp né. Chiêu nào trúng trước khoảng 0,4 giây thì đặt `late`.
+- Thứ bay sát đất phải truyền `skim` cho `fly()`, hình của nó cũng lấy độ cao theo đất (`Forms.skim`, `ground`). Bay ngang theo độ cao người ra chiêu là trượt hết trên dốc.
+- Chiêu nhiều nhịp dùng `release()`: bị ngắt trước nhịp đầu thì mất cả chiêu, ra tay rồi thì chạy nốt. `body()` là việc mất khi bị ngắt, `free()` là việc đã phóng ra.
+- Hút máu khi tỷ thí tính ở `Duel.result` qua `hero.drink()`, vì chỉ máy người bị đánh biết mất bao nhiêu máu.
+- Kéo, trói, làm chậm chỉ áp lên địch không `remote` và không `guided`, nếu không quái sẽ lệch giữa các máy trong đội.
+- Hình khối: `spells.forms.show(...)`, dựng sẵn trước `warmUp()`. Thứ tự `SHAPES` (`fx/formShapes.ts`) đi trong gói tin `F`: chỉ thêm vào **cuối**. Đừng đặt tệp tên `forms.ts`, máy Mac không phân biệt hoa thường.
+- Nhãn nút Q E R trên điện thoại là hai chữ đầu của tên chiêu (`nameArts`, `engine/device.ts`).
+- `Player.quarry`: mục tiêu do treo máy chọn, `aimAssist` dùng khi không khóa mục tiêu.
+- Thêm nhân vật: khai ở `HERO_ARTS`, viết chiêu trong `HeroArts.ts`, hình ở `formShapes.ts`, biểu tượng ở `heroIcons.ts`, khoảng cách thử trong `chieuq.mjs`, rồi chạy `chieuq` và `pkarms.mjs q|ne`.
 
 ### Thần thông
 
@@ -333,11 +374,23 @@ Làm lại toàn bộ ngày 26/12/2026. Mặt bằng (đường đi, bãi đánh
 - Tọa độ phải nằm trong ±200 (x, z) và −60..120 (y), vì gói tin mạng kẹp số.
 - Nạp cảnh bí cảnh luôn qua `Game.loadCave`, đừng so `world.area.id`: mọi nơi có `site` đều mang mã `wild`.
 - Bài thử tự chơi (`tools/harness/bot.js`) lấy đường đi từ `core/sites.ts`.
-- Camera cao (`TILT`, `distance` 8.6). Lăn chuột hoặc chụm hai ngón đổi `settings.reach`. Vật nằm giữa camera và người chơi mờ đi nhờ `nearFade: 'cut'` và uniform `uHero`; vật cảnh mới đứng gần đường đi nên bật cờ này.
+- Camera cao (`TILT`, `distance` 8.6). Lăn chuột hoặc chụm hai ngón đổi `settings.reach`. Vật nằm giữa camera và người chơi mờ đi nhờ `nearFade: 'cut'` và uniform `uHero`. Nhà đặc mới phải khai bán kính và chiều cao ở `BULK` (`WildLands.ts`) để camera không lọt vào trong; mọi thứ cao quá 1.8 m khác được `fadeTall` (`materials.ts`) tự bật mờ, kể cả bản sao phóng to. `fadeTall` phải chạy sau khi mọi vật đã vào khu và trước lần vẽ đầu; nó bỏ qua mặt đất và sàn. Thêm cảnh xong thì chạy `gocnhin.mjs che <màn>`.
 - Mẫu nặng rút gọn lúc nạp bằng `lighter` (`kit.ts`), phải có cờ `'Prune'`, bỏ cờ là mỗi tòa tháp ở xa còn nguyên 60 nghìn tam giác. Bản điện thoại hiện vẽ khoảng 350 đến 790 nghìn tam giác mỗi khung.
 - Chừa trống chỗ camera đứng ở điểm vào màn (`keep` sau `nodes[0]`).
 - Đang chạy bài kiểm thử thì đừng sửa `src/`: Vite nạp lại trang và bài hỏng oan. Máy chủ dev chạy lâu, sửa nhiều thì `link.ts` bị nạp hai bản, bài `pk mang` hỏng; khởi động lại là hết.
 - Bóng đổ: `normalBias` 0.12 và `bias` −0.001. Hạ xuống là áo trắng nổi lốm đốm.
+
+### Mặt đất và chân", ngay sau mục "### Mặt bằng và cảnh":**
+
+### Mặt đất và chân
+
+- Độ cao đi được chỉ có một nguồn: `Footing` (`world/footing.ts`). Mặt nào người chơi giẫm lên thì vừa vẽ vừa khai (`disc`, `tri`, `ribbon`) trước khi gọi `settle()`, và đặt `userData.walk` cho lưới để `matdat.mjs` đo được. Đừng viết công thức độ cao riêng cho `heightAt`.
+- Vật bày ngoài lối đi lấy độ cao bằng `k.after((soil) => ...)`, vì trên vách dốc lưới đất lệch công thức `ground` cả mét. `k.height` chỉ đúng ở gần lối đi.
+- Vật đặc rải ngoài đường phải qua `settle` (bề ngang lấy từ `girth`), công trình khai thân chắn ở `BODY` và mặt trước ở `FRONT` (`kit.ts`).
+- Công trình đứng ngoài lối đi phải có `pad` đắp đủ dưới mọi chân đế, nhất là khu có vực (`rim: 'cliff'`). `gatehouse(i, id, scale)` tự đắp dưới từng trụ cổng, `flanks` đắp hai hông đại điện, `behind` cho nền phẳng dưới cả điện. Khu có vách (`rim: 'wall'`) phải chừa sân phẳng trước thềm, không thì vách mọc lên vùi đồ bày ở đó. `matdat.mjs` báo hỏng khi chân đế hở quá 0,8 m, bỏ qua nhà trên `isle` và đại điện Tiên Thành (hai góc hở khuất sau bảo tháp).
+- Khu có cầu mà cần nước bên dưới thì đặt `streams: true`. Cầu ván tự bớt võng để cách mặt nước nửa mét.
+- Bàn chân: `CharacterModel.sole` là độ cao mũi và gót đo lúc nạp mẫu. `sunk` và `level` (xoay cổ chân) nằm trong `applyPose` nên chạy cả ở tick mô phỏng lẫn lúc vẽ. `plant` (hạ hông, co gối theo mặt bậc) chỉ chạy ở `interpolatePose`, tức chỉ là hình. `plant` hạ hông bao nhiêu thì ghi vào `sag` để `offsetCloth` hạ áo choàng theo. Góc trong `level` phải đổi liên tục theo độ cao cổ chân, chọn nghiệm gần nhất là bàn chân lật cả trăm độ trong một khung. Clip không chạm đất thì thêm vào `OFF_FEET`.
+- Khối trong `build_kit.py` phải kín để `outward` tự lật mặt ra ngoài. Vật liệu đá, sơn, gỗ chỉ vẽ một mặt, lộn mặt là nhìn xuyên. Dựng lại: `blender -b --factory-startup -P tools/map/build_kit.py -- <thư mục tạm> [tên mẫu...]` rồi `node tools/blender/pack.mjs <thư mục tạm> src/assets/scene`.
 
 ### Hành trình 13 màn
 
@@ -371,7 +424,7 @@ Dữ liệu thuần ở `core/build.ts`: 4 con đường (kiếm, pháp, thể, 
 
 - **Người bị đánh phân xử.** Máy người đánh thấy trúng thì gửi `h`; máy kia áp đỡ, gạt, né của chính mình rồi trả `o`. Nhờ vậy gạt theo mắt nhìn vẫn chuẩn dù có độ trễ. Không máy nào được trừ máu người khác.
 - Mọi hàm đọc gói tin phải chịu được dữ liệu rác và kẹp số. Vẫn có thể gian lận bằng cách tự sửa máu của mình, vì không có máy chủ chạy luật chơi.
-- `Duel.record()` bọc `startAttack`, `rig.play`, `spells.*`, `vfx.ring`: chiêu mới dùng các hàm này thì đối thủ tự thấy. Chiêu giữ lâu (`rune` không có thời hạn, `dome`) không truyền được, nên bị khóa ở `SKILLS` trong `Duel.ts`.
+- `Mirror.record()` bọc `startAttack`, `spells.*`, `spells.forms`, `vfx.ring`; `Mirror.wearRig()` bọc `rig.play`, `playFor`, `stop` và tự bọc lại khi `Player` đổi bộ xương (đổi nhân vật, mẫu tải muộn). Chiêu mới dùng các hàm này thì đối thủ tự thấy. Chiêu giữ lâu (`rune` không có thời hạn, `dome`) không truyền được, nên bị khóa ở `SKILLS` trong `Duel.ts`.
 - **Không được ghi bản lưu khi `this.duel` khác null.** `pk.mjs` so từng chữ.
 - Tạm dừng không dừng mô phỏng, ẩn tab quá 8 giây thì rời phòng. `engine.steady` tắt chậm thời gian.
 - Trang web nằm ở dự án `kiem-hiep-dbd57`, máy chủ tỷ thí ở dự án riêng `kiem-hiep-vo-dai` (Singapore, tên tắt `vodai`). Không chạy `firebase deploy` trơn: nó đưa luật vào nhầm dự án.
@@ -382,6 +435,11 @@ Dữ liệu thuần ở `core/build.ts`: 4 con đường (kiếm, pháp, thể, 
 - `Duel.admit` dựng mỗi nhịp một nhân vật, vì dựng `RemoteFoe` khá nặng.
 - `LIVE` trong `link.ts` để trống thì nút Tỷ Thí ẩn ở bản build. Gói Spark giới hạn 100 kết nối cùng lúc.
 - Link mời: `?phong=mã`.
+- **Trận có giờ:** luật thuần ở `core/bout.ts`, thẻ trận ở `pk/<phòng>/meta`. Chỉ chủ phòng (`meta.h`) ghi được; chủ phòng đi thì người ngồi chỗ nhỏ nhất nhận. Mọi máy tự tính giai đoạn từ thẻ và giờ máy chủ (`link.now()`), đừng dùng đồng hồ máy. Thể lệ chỉ đổi được giữa hai trận. Máy chủ chưa có luật mới thì `Duel.phase` là `free`, đánh không giờ như trước.
+- `flags` trong gói trạng thái: `FLAG.out` (đứng ngoài xem), `FLAG.ready` (muốn đấu lại), từ bit `TAG_BIT` trở lên là số hiệu trận. Cờ mới phải nằm dưới `TAG_BIT`.
+- **Kết giới:** `collision.ring` (bán kính 17) giữ người trong sân, `fx/ArenaWall.ts` vẽ. Đừng nới: mép sân từ 17,2 trở ra có chỗ sụp gần 6 m. Hình người khác đi qua `RemoteFoe.footing` nên không thấp hơn mặt đất.
+- **Người xuất chiến:** `entities/fighter.ts`, khóa `than-kiem-luc.xuatchien`, tách khỏi nhân vật chính. Lúc vào và rời võ đài có quãng `duel` là null mà thân vẫn là người xuất chiến, nên `save()` còn xét `started`. Chỗ nào ghi bản lưu hoặc gửi sổ cũng phải xét cả hai.
+- Đổi nhân vật là đổi `rig` tại chỗ (`Player`, `RemoteFoe.wear`). `Mirror.wearRig` kiểm lại mỗi khung; giữ tham chiếu `rig` cũ là đối thủ thôi thấy động tác.
 
 ## Nhiều người một khung
 
@@ -441,6 +499,8 @@ Luật ở `core/rank.ts`, `core/market.ts`, `core/war.ts` (hàm thuần), máy 
 ## Bản lưu
 
 `localStorage`: `than-kiem-luc.save`. Tự lưu mỗi 10 giây, khi dọn xong trận, mua nâng cấp, đổi khu vực, tạm dừng, ẩn tab. "Tiếp Tục" đưa về đầu khu vực đã lưu. Trường `avatar` không bắt buộc: bản lưu cũ thiếu trường này dùng dung mạo mặc định. Mẫu dung mạo có sẵn khai báo ở `PRESETS` (`Avatar.ts`). Đổi cấu trúc `Progress` theo kiểu không tương thích thì tăng `version` và cập nhật `parseProgress`.
+
+Thiết lập có hai trường không bắt buộc: `follow` (0 tắt, 1 vừa, 2 nhanh, thiếu là 1) và `flip` (đảo chiều nhìn lên xuống). Khóa riêng của võ đài: `than-kiem-luc.xuatchien` (người xuất chiến), `than-kiem-luc.thele` (thể lệ đã chọn).
 
 ## Mở rộng
 

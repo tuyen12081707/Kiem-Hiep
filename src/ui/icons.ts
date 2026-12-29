@@ -1,6 +1,7 @@
 import type { ArmsId } from '../core/arms';
 import type { SkillId } from '../core/types';
 import { ARMS_DEFS, ARMS_ICONS, type ArmsIcon } from './armsIcons';
+import { HERO_ICONS } from './heroIcons';
 export type IconId = SkillId | 'potion' | 'meditate';
 const svg = (body: string): string => `<svg viewBox="0 0 64 64" aria-hidden="true">${body}</svg>`;
 /** Thanh kiếm mũi hướng lên, tâm lưỡi ở (x, y). */
@@ -70,8 +71,11 @@ export const SKILL_ICONS: Record<IconId, string> = {
   potion: svg('<path d="M27 5H37V12H27Z" fill="#7a3a22"/><path d="M26 11H38C38 17 42 18 41 23C52 27 55 36 53 44C51 54 43 59 32 59C21 59 13 54 11 44C9 36 12 27 23 23C22 18 26 17 26 11Z" fill="url(#ic-jar)" stroke="#5a1c0a" stroke-width="1.2"/><path d="M22 23.500Q32 27 42 23.500" stroke="#ffe08a" stroke-width="3" fill="none"/><path d="M32 32L43 42L32 52L21 42Z" fill="#fff0c8"/><path d="M27 39H37M32 36V48M28 45H36" stroke="#a3220f" stroke-width="2.200" stroke-linecap="round"/><path d="M17 35C15 39 15 43 17 47" stroke="#ffe6c4" stroke-width="2.600" fill="none" stroke-linecap="round" opacity=".8"/>'),
 };
 const own = (id: string): id is ArmsIcon => id === 'combo' || id === 'wave' || id === 'dash' || id === 'swords';
-/** Hình của một chiêu, bốn nút đầu theo binh khí đang cầm. */
-export const iconFor = (id: IconId, arms: ArmsId): string => (arms !== 'kiem' && own(id) ? ARMS_ICONS[arms][id] : SKILL_ICONS[id]);
+/** Hình của một chiêu, bốn nút đầu theo binh khí đang cầm, riêng Q theo từng nhân vật. */
+export const iconFor = (id: IconId, a: ArmsId | { id: ArmsId; hero?: string }): string => {
+  const arms = typeof a === 'string' ? a : a.id, mine = id === 'wave' && typeof a !== 'string' ? (HERO_ICONS as Record<string, string | undefined>)[a.hero ?? ''] : undefined;
+  return mine ?? (arms !== 'kiem' && own(id) ? ARMS_ICONS[arms][id] : SKILL_ICONS[id]);
+};
 /** Lớp màu và khung: nút binh khí tròn, đổi màu theo binh khí; bí kỹ mang khung của đường tu, viền theo tiên hay ma. */
 export const slotClass = (id: IconId, arms: ArmsId, s?: { path?: string; dao?: string }): string => `s-${id}${own(id) ? ` a-${arms}` : ''}${s?.path ? ` p-${s.path}` : ''}${s?.dao ? ` d-${s.dao}` : ''}`;
 /** Sáu ô trang bị và ba pháp bảo. */

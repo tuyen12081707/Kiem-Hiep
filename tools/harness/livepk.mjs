@@ -18,7 +18,7 @@ await enter(a, names[0]); await enter(b, names[1]);
 const both = ({ page }) => page.waitForFunction((n) => { const l = [...document.querySelectorAll('.ranks li span')].map((q) => q.textContent); return n.every((x) => l.includes(x)); }, names, { timeout: 20000 }).then(() => true, () => false);
 r.check(await both(a), 'người lập phòng thấy khách'); r.check(await both(b), 'khách thấy người lập phòng');
 r.check(took.every((t) => t < 15000), 'vào võ đài nhanh', took.map((t) => `${(t / 1000).toFixed(1)} giây`).join(', '));
-await a.page.waitForTimeout(3500);
+await a.page.waitForTimeout(8000); // đợi đếm ngược khai chiến, trong lúc đó chưa ai mất máu
 // Khóa mục tiêu, xông tới chém và phóng kiếm khí, xem máu bên kia tụt trên chính máy người bị đánh
 const hp = ({ page }) => page.evaluate(() => parseFloat(document.querySelector('[data-e="hpT"]')?.textContent ?? '-1')), full = await hp(b);
 await a.page.mouse.click(640, 360); await a.page.keyboard.press('Tab'); await a.page.keyboard.down('w');

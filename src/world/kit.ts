@@ -98,6 +98,29 @@ function sheet(kind: Leafage): THREE.DataTexture {
 export interface Paint {
   roof?: number; stone?: number; /** Nhân vào mọi màu sơn. */ paint?: number; paper?: number; paperGlow?: number; gold?: number; cliff?: number; moss?: number; /** Tuyết, cát hoặc tro phủ mặt trên. */ cap?: number; turf?: number; bark?: number; needle?: number; blade?: number;
 }
+/** Phần chắn người đi của từng công trình ở kích thước 1, đo trên lưới ở dải cao 0,25 đến 1,9 m, mặt trước là +z: [x, z, bán kính] hoặc [x, z, nửa rộng, nửa sâu]. */
+export const BODY: Partial<Record<PieceId, readonly (readonly number[])[]>> = {
+  pagoda: [[0, 0, 7.45], [0, 8.4, 2.3, 1.6]], pavilion: [[0, 0, 4.1], [0, 4.2, 1.45, 0.85]], house: [[0, 0.05, 4.75, 3.75], [0, 4.2, 1.25, 0.6]], hall: [[0, 0.25, 17.2, 12.5], [0, 13.7, 4.7, 1.1]],
+  tower: [[0, 0, 2.15, 2.15], [2.4, 1.1, 0.5, 0.6]], gate: [-6.35, -2.95, 2.95, 6.35].map((x) => [x, 0, 0.7, 1.35]), fort: [[-4.6, 0, 2.1, 2.7], [4.6, 0, 2.1, 2.7]],
+};
+/** Bậc cửa vươn ra trước tâm công trình bao xa. */
+export const FRONT: Partial<Record<PieceId, number>> = { pagoda: 10, pavilion: 5.5, house: 5, hall: 14.8, tower: 2.2 };
+const SOFT = new Set<Skin>(['leaf', 'needle', 'blade', 'turf']), profiles = new Map<PieceId, Float32Array>(), BIN = 0.5;
+/** Bán kính phần cứng của một mẫu (thân cây, đá, vách) giữa hai độ cao, ở kích thước 1. Cây mọc dưới sườn thì ngang vai người đi là khúc thân ở trên cao, có khi nghiêng ra xa gốc cả mét. */
+export function girth(id: PieceId, y0: number, y1: number): number {
+  const parts = KIT.get(id); if (!parts) return 0;
+  let p = profiles.get(id);
+  if (!p) {
+    p = new Float32Array(80);
+    for (const { skin, geo } of parts) {
+      if (SOFT.has(skin) || !geo.index) continue; const P = geo.attributes.position, I = geo.index;
+      for (let i = 0; i < I.count; i += 3) { let lo = 1e9, hi = -1e9, r = 0; for (let c = 0; c < 3; c++) { const v = I.getX(i + c), y = P.getY(v); lo = Math.min(lo, y); hi = Math.max(hi, y); r = Math.max(r, Math.hypot(P.getX(v), P.getZ(v))); } for (let q = Math.max(0, Math.floor(lo / BIN)); q <= Math.min(79, Math.floor(hi / BIN)); q++) if (r > p[q]) p[q] = r; }
+    }
+    profiles.set(id, p);
+  }
+  let r = 0; for (let q = Math.max(0, Math.floor(y0 / BIN)); q <= Math.min(79, Math.floor(y1 / BIN)); q++) r = Math.max(r, p[q]);
+  return r;
+}
 const TREES = new Set<string>(['tree_a', 'tree_b', 'tree_c', 'pine_a', 'pine_b', 'willow', 'bamboo_a', 'bamboo_b', 'bush', 'fern']);
 export interface PutOptions { cast?: boolean; far?: boolean; /** Tán lá là hoa. */ bloom?: boolean }
 /** Đặt các mẫu của bộ cảnh vào một khu. Rải rộng thì tự chia ô để phần khuất sau lưng khỏi phải vẽ. */
@@ -131,6 +154,7 @@ export class Scenery {
       // Màu riêng của từng cây chỉ áp vào lá, thân giữ nguyên
       const leafy = p.skin === 'leaf' || p.skin === 'needle' || p.skin === 'blade', m = instanced(o.far ? p.far : p.geo, this.skin(p.skin, !!o.bloom), tree && !leafy ? some.map(({ color: _, ...r }) => r) : some, { cast: o.cast ?? !o.far });
       if (leafy && m.castShadow) m.customDepthMaterial = new THREE.MeshDepthMaterial({ map: sheet(p.skin === 'leaf' && o.bloom ? 'bloom' : (p.skin as Leafage)), alphaTest: 0.45, side: THREE.DoubleSide });
+      m.name = id; if (id === 'bridge') m.userData.walk = 'cầu';
       this.group.add(m);
     }
   }

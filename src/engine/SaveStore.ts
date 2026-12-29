@@ -7,7 +7,7 @@ import type { AreaId, SkillId, UpgradeId } from '../core/types';
 
 /** Giới hạn kéo camera gần và xa. */
 export const REACH = [0.5, 1.7] as const;
-export interface Settings { master: number; music: number; sfx: number; sensitivity: number; /** Camera gần hay xa, 1 là mặc định. */ reach: number; quality: 'low' | 'medium' | 'high'; /** Người chơi đã tự chọn mức đồ họa. */ picked?: boolean }
+export interface Settings { master: number; music: number; sfx: number; sensitivity: number; /** Camera gần hay xa, 1 là mặc định. */ reach: number; quality: 'low' | 'medium' | 'high'; /** Người chơi đã tự chọn mức đồ họa. */ picked?: boolean; /** Camera tự về sau lưng khi chạy: 0 tắt, 1 vừa, 2 nhanh. Thiếu thì là 1. */ follow?: 0 | 1 | 2; /** Đảo trục dọc. */ flip?: boolean }
 export interface Progress extends Build, Holdings {
   version: 1;
   area: AreaId;
@@ -101,6 +101,8 @@ export class SaveStore {
       }
       if (typeof d.reach === 'number' && d.reach >= REACH[0] && d.reach <= REACH[1]) s.reach = d.reach;
       if (typeof d.sensitivity === 'number' && d.sensitivity >= 0.2 && d.sensitivity <= 3) s.sensitivity = d.sensitivity;
+      if (d.follow === 0 || d.follow === 1 || d.follow === 2) s.follow = d.follow;
+      if (d.flip === true) s.flip = true;
       if (d.picked === true) s.picked = true;
       // Bản cũ luôn ghi sẵn mức Cao dù chưa ai chọn, nên trên điện thoại chỉ tin khi người chơi đã tự chọn
       if (TOUCH && !s.picked) return s;

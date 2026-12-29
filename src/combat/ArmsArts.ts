@@ -20,6 +20,7 @@ const S = {
   boomerang: spec('dash', { posture: A.phi.dash.posture, knockback: 1 }, 0.03), recall: spec('swords', A.phi.recall, 0.01), needle: spec('waveFwd', A.phi.needle, 0.035), ring: spec('waveSide', A.phi.ring, 0.015),
 };
 interface Rush { t: number; time: number; dist: number; yaw: number; moved: number; ghostT: number; width: number; color: THREE.Color; hit: Set<Actor>; onHit: ((e: Enemy) => boolean | void) | null; onStep: ((dx: number, dz: number) => void) | null; onEnd: (() => void) | null }
+const AMBER = new THREE.Color(0xff9a30);
 /** Thanh trạng thái của cơ chế riêng để HUD vẽ: `n` trên `max` vạch, hoặc `k` từ 0 tới 1. */
 export interface TraitState { n: number; max: number; k: number }
 
@@ -149,8 +150,9 @@ export class ArmsArts {
     engine.rushBlur(0.7); cam.kick(7);
     return time;
   }
-  private go(o: Pick<Rush, 'time' | 'dist' | 'yaw'> & Partial<Rush>): void { this.rush = { t: 0, moved: 0, ghostT: 0, width: 0, color: this.hot, hit: new Set(), onHit: null, onStep: null, onEnd: null, ...o }; }
-  private safe(t: number): void { const { player } = this.ctx; player.invuln = Math.max(player.invuln, t); }
+  /** Lao đi một quãng, quét trúng ai thì gọi `onHit`. Chiêu Q của từng nhân vật cũng mượn. */
+  go(o: Pick<Rush, 'time' | 'dist' | 'yaw'> & Partial<Rush>): void { this.rush = { t: 0, moved: 0, ghostT: 0, width: 0, color: this.hot, hit: new Set(), onHit: null, onStep: null, onEnd: null, ...o }; }
+  safe(t: number): void { const { player } = this.ctx; player.invuln = Math.max(player.invuln, t); }
   private mulE(): number { return this.ctx.player.powerOf('dash'); }
 
   /** Độc Long Xuyên Tâm: kẻ bị xiên đi theo mũi thương tới cuối đường. */
@@ -365,15 +367,21 @@ export class ArmsArts {
   // ───────────── Q ─────────────
   /** Thất Thám Bàn Xà: bảy nhát đâm, mỗi nhát lệch một góc. */
   flurry(): void {
-    const { player, cam } = this.ctx, a = A.thuong.flurry, m = WAVE.damage * a.damage * player.powerOf('wave'), total = a.first + a.count * a.interval;
+    const { player, cam } = this.ctx, a = A.thuong.flurry, m = WAVE.damage * a.damage * player.powerOf('wave'), total = a.first + a.count * a.interval; let out = false;
     player.aimAssist(9);
     player.beginCast(total + 0.14);
     player.rig.setGlow(3);
     for (let i = 0; i < a.count; i++) this.kit.after(a.first + i * a.interval, () => {
+      // Bị ngắt trước nhát đầu thì mất cả chiêu
+      if (i && !out) return; out = true;
       // Đâm từ giữa ra hai bên, nhát cuối quay lại chính giữa
       const k = i === a.count - 1 ? 0 : ((i % 2 ? 1 : -1) * Math.ceil(i / 2)) / 3, w = player.yaw + k * a.fan * 0.5;
       player.rig.play('thrust', 0.02, a.interval * 0.9, i === a.count - 1 ? 0.2 : 0.02, 0.02);
-      this.skewer(w, a.reach, a.width, S.flurry, m, 1.1, i ? 0 : m * a.count * 0.75);
+      // Người thật chỉ dính nhát cuối: dồn vào nhát đầu thì ra sau 0.14 giây, không ai né kịp
+      this.skewer(w, a.reach, a.width, S.flurry, m, 1.1, i === a.count - 1 ? m * a.count * 0.75 : 0);
+      // Mỗi mũi thương là một lần rắn mổ, xòe hai bên và cao thấp xen kẽ để đếm được từng con
+      const { x, z } = player.pos, y = player.pos.y + player.liftY + 1.25 + (i % 3 - 1) * 0.4, sn = Math.sin(w), cs = Math.cos(w), side = k * 1.5, last = i === a.count - 1;
+      this.ctx.spells.forms.show('viper', new THREE.Vector3(x + sn * 1.2 + cs * side * 0.5, y, z + cs * 1.2 - sn * side * 0.5), new THREE.Vector3(x + sn * a.reach + cs * side, y + 0.1, z + cs * a.reach - sn * side), last ? 2.1 : 1.35, last ? 0.34 : 0.2, AMBER);
       this.ctx.sound('slash', undefined, 0.6, i); if (i === a.count - 1) { cam.kick(4); player.rig.setGlow(0); }
     }, i === 0);
   }

@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { ELEMENTS } from '../core/balance';
 import { damp } from '../core/math';
 import type { StrikeSpec } from '../core/types';
+import type { CharacterRig } from '../entities/CharacterRig';
 import type { RemoteFoe } from '../entities/RemoteFoe';
+import { FORMS, type FormId } from '../fx/Forms';
 import { SHOWS, type ShowId } from '../fx/Showpiece';
 import type { Link, Peer } from '../net/link';
 import { FLAG, type NetEvent } from '../net/wire';
@@ -31,6 +33,8 @@ export abstract class Mirror {
   constructor(protected readonly ctx: GameContext, readonly link: Link, readonly name: string, protected readonly pace: Pace) { this.record(); }
   protected abstract join(p: Peer): void;
   protected score(): { kills: number; deaths: number } { return { kills: 0, deaths: 0 }; }
+  /** Dấu riêng của từng nơi gắn thêm vào flags. */
+  protected marks(): number { return 0; }
   /** Dựng nhân vật khá nặng: đợi người ta ngồi yên, mỗi nhịp một người, và cùng một chỗ thì cách nhau vài giây. Kẻ vào ra liên tục không làm giật máy người khác. */
   protected admit(): void {
     const now = performance.now();
@@ -40,19 +44,30 @@ export abstract class Mirror {
   // ───────────── Ghi lại động tác và hiệu ứng của mình ─────────────
   protected emit(kind: string, ...args: (number | string)[]): void { if (this.events.length < 90) this.events.push({ e: [++this.seq, performance.now(), kind, ...args], sends: 0 }); }
   /** Bọc các hàm phát động tác và hiệu ứng: mọi chiêu hiện có đều tự truyền đi, không phải sửa từng chiêu. */
+  private wrap<T extends object, K extends keyof T>(o: T, k: K, note: ((...a: never[]) => void) | null, undo: (() => void)[]): void {
+    const f = o[k] as unknown as (...a: unknown[]) => unknown;
+    (o as Record<PropertyKey, unknown>)[k] = (...a: unknown[]) => { if (note && this.depth === 0) (note as (...a: unknown[]) => void)(...a); this.depth++; try { return f.apply(o, a); } finally { this.depth--; } };
+    undo.push(() => { delete (o as Record<PropertyKey, unknown>)[k]; });
+  }
+  private worn: CharacterRig | null = null;
+  private readonly undoRig: (() => void)[] = [];
+  /** Đổi nhân vật, hoặc mẫu tải xong muộn, là người chơi có thân mới: phải bọc lại, nếu không người khác thôi thấy động tác của mình. */
+  private wearRig(): void {
+    const { rig } = this.ctx.player;
+    if (rig === this.worn) return;
+    if (this.worn) this.ctx.vfx.prepareGhosts(rig); // thân cũ đã hủy, tàn ảnh dựng sẵn cũng mất theo
+    this.worn = rig;
+    for (const f of this.undoRig.splice(0)) f();
+    this.wrap(rig, 'play', (c: string, w: number, a: number, r: number, b = 0.07) => this.emit('p', c, w, a, r, b), this.undoRig);
+    this.wrap(rig, 'playFor', (c: string, d: number, hold = false, b = 0.07) => this.emit('f', c, d, hold ? 1 : 0, b), this.undoRig);
+    this.wrap(rig, 'stop', (b = 0.16) => this.emit('s', b), this.undoRig);
+    this.wrap(rig, 'update', null, this.undoRig);
+  }
   private record(): void {
     const { player, spells, vfx, projectiles } = this.ctx, rgb = (c: THREE.Color): number[] => [c.r, c.g, c.b], xyz = (p: THREE.Vector3): number[] => [p.x, p.y, p.z];
-    const wrap = <T extends object, K extends keyof T>(o: T, k: K, note: ((...a: never[]) => void) | null): void => {
-      const f = o[k] as unknown as (...a: unknown[]) => unknown;
-      (o as Record<PropertyKey, unknown>)[k] = (...a: unknown[]) => { if (note && this.depth === 0) (note as (...a: unknown[]) => void)(...a); this.depth++; try { return f.apply(o, a); } finally { this.depth--; } };
-      this.undo.push(() => { delete (o as Record<PropertyKey, unknown>)[k]; });
-    };
-    const rig = player.rig;
+    const wrap = <T extends object, K extends keyof T>(o: T, k: K, note: ((...a: never[]) => void) | null): void => this.wrap(o, k, note, this.undo);
+    this.wearRig();
     wrap(player, 'startAttack', (d: { id: string }, speed = 1) => this.emit('a', d.id, speed));
-    wrap(rig, 'play', (c: string, w: number, a: number, r: number, b = 0.07) => this.emit('p', c, w, a, r, b));
-    wrap(rig, 'playFor', (c: string, d: number, hold = false, b = 0.07) => this.emit('f', c, d, hold ? 1 : 0, b));
-    wrap(rig, 'stop', (b = 0.16) => this.emit('s', b));
-    wrap(rig, 'update', null);
     // Hiệu ứng: không tăng depth vòng ngoài vì hàm này không gọi lẫn nhau
     wrap(spells, 'bolt', (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Color) => this.emit('B', ...xyz(a), ...xyz(b), ...rgb(c)));
     wrap(spells, 'pillar', (x: number, y: number, z: number, r: number, h: number, c: THREE.Color, d = 0.6) => this.emit('P', x, y, z, r, h, d, ...rgb(c)));
@@ -61,6 +76,8 @@ export abstract class Mirror {
     wrap(spells, 'bigHand', (x: number, y: number, z: number, yaw: number, s: number, h: number, c: THREE.Color, d: number) => this.emit('H', x, y, z, yaw, s, h, d, ...rgb(c)));
     wrap(spells, 'launch', (_i: number, from: THREE.Vector3 | null, to: THREE.Vector3, d: number, c: THREE.Color, _f: unknown, delay = 0, scale = 1) => { if (from) this.emit('L', ...xyz(from), ...xyz(to), d, delay, scale, ...rgb(c)); });
     wrap(spells, 'show', (id: ShowId, x: number, z: number, yaw: number) => this.emit('V', SHOWS.indexOf(id), x, z, yaw));
+    const form = (id: FormId, a: THREE.Vector3, b: THREE.Vector3, size: number, dur: number, c: THREE.Color): void => this.emit('F', ...xyz(a), ...xyz(b), size, dur, FORMS.indexOf(id), ...rgb(c));
+    wrap(spells.forms, 'show', form); wrap(spells.forms, 'tell', form);
     wrap(vfx, 'ring', (x: number, y: number, z: number, r: number, c: THREE.Color, d = 0.5) => this.emit('W', x, y, z, r, d, ...rgb(c)));
     wrap(projectiles, 'fire', (o: { type: string; src: unknown; from: THREE.Vector3; yaw: number; pitch?: number; speed: number; life: number; radius: number; color: THREE.Color }) => { if (o.src !== player) return; if (o.type === 'crescent') this.emit('S', ...xyz(o.from), o.yaw, o.speed, o.life, o.radius, ...rgb(o.color)); else this.emit('A', ...xyz(o.from), o.yaw, o.pitch ?? 0, o.speed, o.life, o.radius, (BOLTS as readonly string[]).indexOf(o.type), ...rgb(o.color)); });
   }
@@ -80,6 +97,7 @@ export abstract class Mirror {
     else if (kind === 'H') spells.bigHand(v[0], v[1], v[2], v[3], n(4, 0.5, 6), n(5, 1, 8), col(7), n(6, 0.2, 2));
     else if (kind === 'L') spells.launch(-1, p(0), p(3), n(6, 0.05, 2), col(9), null, n(7, 0, 2), n(8, 0.1, 6));
     else if (kind === 'V') { const id = SHOWS[v[0]]; if (id) spells.show(id, v[1], v[2], v[3]); }
+    else if (kind === 'F') { const id = FORMS[v[8]]; if (id) spells.forms.show(id, p(0), p(3), n(6, 0.1, 7), n(7, 0.05, 3), col(9), foe); }
     else if (kind === 'W') vfx.ring(v[0], v[1], v[2], n(3, 0.1, 10), col(5), n(4, 0.05, 2));
     else if (kind === 'S') { projectiles.fire({ type: 'crescent', src: foe, from: p(0), yaw: v[3], speed: n(4, 1, 40), life: n(5, 0.05, 2), radius: n(6, 0.1, 3), spec: GHOST, mul: 0, color: col(7) }); this.ctx.sound('wave', foe.pos); }
     else if (kind === 'A') { const type = BOLTS[v[8]]; if (type) { projectiles.fire({ type, src: foe, from: p(0), yaw: v[3], pitch: n(4, -1.5, 1.5), speed: n(5, 1, 40), life: n(6, 0.05, 2), radius: n(7, 0.1, 1.2), spec: GHOST, mul: 0, color: col(9) }); if (type === 'arrow') this.ctx.sound('bow', foe.pos, 0.6); } }
@@ -88,11 +106,12 @@ export abstract class Mirror {
 
   /** Gọi mỗi khung hình. */
   flush(dt: number): void {
+    this.wearRig();
     this.sendT += dt * 1000;
     this.idleT += dt * 1000;
     if (this.sendT < this.pace.sendEvery) return;
     const { player: p } = this.ctx, now = performance.now();
-    const flags = (p.grounded ? FLAG.grounded : 0) | (p.guarding ? FLAG.guard : 0) | (p.alive ? FLAG.alive : 0) | (p.brokenT > 0 ? FLAG.broken : 0) | (p.loco.combat ? FLAG.combat : 0) | (p.state === 'levitate' ? FLAG.zen : p.state === 'meditate' ? FLAG.sit : p.state === 'fly' ? FLAG.fly : 0);
+    const flags = (p.grounded ? FLAG.grounded : 0) | (p.guarding ? FLAG.guard : 0) | (p.alive ? FLAG.alive : 0) | (p.brokenT > 0 ? FLAG.broken : 0) | (p.loco.combat ? FLAG.combat : 0) | (p.state === 'levitate' ? FLAG.zen : p.state === 'meditate' ? FLAG.sit : p.state === 'fly' ? FLAG.fly : 0) | this.marks();
     const body = { x: p.pos.x, y: p.pos.y + p.rig.lift, z: p.pos.z, yaw: p.yaw, speed: p.loco.speed, dirX: p.loco.dirX, dirZ: p.loco.dirZ, vy: p.vy, flags, hp: p.hp, maxHp: p.maxHp, posture: p.posture, maxPosture: p.maxPosture, element: ELEMENTS.indexOf(p.element), ...this.score() };
     const key = JSON.stringify(Object.values(body).map((v) => Math.round(v * 20)));
     // Đứng yên thì gửi thưa để đỡ tốn băng thông
@@ -128,5 +147,5 @@ export abstract class Mirror {
       f.rig.bank = damp(f.rig.bank, 0, 6, dt);
     }
   }
-  async stop(): Promise<void> { for (const s of [...this.boards.keys()]) this.unboard(s); for (const f of this.undo) f(); this.undo.length = 0; this.foes.clear(); await this.link.leave(); }
+  async stop(): Promise<void> { for (const s of [...this.boards.keys()]) this.unboard(s); for (const f of [...this.undoRig.splice(0), ...this.undo.splice(0)]) f(); this.foes.clear(); await this.link.leave(); }
 }

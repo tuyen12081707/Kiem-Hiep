@@ -200,7 +200,7 @@ function applyPatch(mat: THREE.Material, o: PatchOptions, depthOnly: boolean): v
     uDissolve: o.dissolve ?? { value: 0 },
     uFlash: o.flash ?? { value: new THREE.Color(0, 0, 0) },
   };
-  mat.userData.own = own;
+  mat.userData.own = own; mat.userData.patch = o;
   // discard trong shader làm GPU điện thoại mất khả năng bỏ qua điểm ảnh bị che: cây sát camera thì giấu cả cây từ đỉnh
   const shrink = TOUCH && !!o.nearFade && !depthOnly && (wind === 'culm' || wind === 'leaf');
   mat.onBeforeCompile = (shader) => {
@@ -257,6 +257,17 @@ export function pbr(params: THREE.MeshStandardMaterialParameters, o: PatchOption
   const m = new THREE.MeshStandardMaterial(params);
   applyPatch(m, o, false);
   return m;
+}
+/** Bật tự mờ khi che người chơi cho vật liệu dựng sẵn. Phải gọi trước lần vẽ đầu. */
+function seeThrough(m: THREE.Material): void { const o = m.userData.patch as PatchOptions | undefined; if (o && !o.nearFade) applyPatch(m as THREE.MeshStandardMaterial, { ...o, nearFade: 'cut' }, false); }
+/** Bật tự mờ cho mọi thứ cao quá ngực trong cụm, tính cả độ phóng to của từng bản sao. Vật thấp thì thôi, vì tự mờ tốn GPU điện thoại; mặt đất và sàn cũng thôi, kẻo thủng chỗ chân. */
+export function fadeTall(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return; let k = 1; const g = o.geometry as THREE.BufferGeometry;
+    if (o instanceof THREE.InstancedMesh) { const a = o.instanceMatrix.array; k = 0; for (let i = 0; i < o.count * 16; i += 16) k = Math.max(k, Math.hypot(a[i + 4], a[i + 5], a[i + 6])); }
+    g.computeBoundingBox(); const { min, max } = g.boundingBox!, ground = (max.y - min.y) * k < 0.5 || max.x - min.x > 60;
+    if (!ground && max.y * k + o.position.y > 1.8) for (const m of [o.material].flat() as THREE.Material[]) seeThrough(m);
+  });
 }
 /** Vật liệu depth tương ứng, để bóng đổ lay theo gió và tan biến đúng như hình. */
 export function depthFor(o: PatchOptions): THREE.MeshDepthMaterial {

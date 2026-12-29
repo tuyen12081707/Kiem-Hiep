@@ -69,9 +69,10 @@ async function choi() {
   r.check(await until(page, () => document.querySelector('.cult').scrollTop > 60), 'cuộn bảng tu luyện'); await page.waitForTimeout(500);
   await f.tap('.cult .close'); await state(page, 'playing');
   await f.tap(B.pause); await state(page, 'paused'); await page.waitForTimeout(300); await shot('tamdung');
-  r.check(await g(page, () => ['Nửa trái', 'Né', 'Lùi + Kiếm khí', 'Trái / Phải + Vạn kiếm', 'Chém, Chém, Cửu Thiên Dẫn Lôi', 'Bản đồ', 'Tự động'].every((t) => [...document.querySelectorAll('.keys kbd')].some((k) => k.textContent === t))), 'tên nút trong bí kíp', await g(page, () => [...document.querySelectorAll('.keys kbd')].map((k) => k.textContent).join(' | ')));
-  await g(page, () => document.querySelector('.pause').scrollTo(0, 999)); await g(page, () => document.querySelector('.pause .menu button:nth-child(2)').scrollIntoView({ block: 'center' }));
-  await f.tap('.pause .menu button:nth-child(2)'); await page.waitForSelector('.cheat', { state: 'visible' });
+  r.check(await g(page, () => ['Nửa trái', 'Né', `Lùi + ${document.querySelector('.slotw:has(.s-wave) kbd').textContent}`, `Trái / Phải + ${document.querySelector('.slotw:has(.s-swords) kbd').textContent}`, 'Chém, Chém, Cửu Thiên Dẫn Lôi', 'Bản đồ', 'Tự động'].every((t) => [...document.querySelectorAll('.keys kbd')].some((k) => k.textContent === t))), 'tên nút trong bí kíp', await g(page, () => [...document.querySelectorAll('.keys kbd')].map((k) => k.textContent).join(' | ')));
+  await g(page, () => document.querySelector('.pause').scrollTo(0, 999));
+  const code = await g(page, () => { const e = [...document.querySelectorAll('.pause .menu button')].find((x) => x.textContent === 'Nhập mật lệnh'); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+  await f.tap(code); await page.waitForSelector('.cheat', { state: 'visible' });
   await page.keyboard.type('sai'); await f.tap('.cheat .btn'); const wrong = await g(page, () => __game.player.stones);
   await page.fill('.cheat input', 'Begamob1 '); await shot('matlenh'); await f.tap('.cheat .btn'); await page.waitForTimeout(200);
   r.check(wrong < 1000 && await g(page, () => __game.player.stones === 999999 && JSON.parse(localStorage.getItem('than-kiem-luc.save')).stones === 999999), 'mật lệnh: sai thì không, đúng thì đầy Linh Thạch và được lưu');

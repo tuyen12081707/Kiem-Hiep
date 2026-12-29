@@ -14,10 +14,13 @@ await enter(a); await enter(b);
 if (process.argv[3] === 'tre') for (const p of [a, b]) await g(p, () => { const l = __game.duel.link; let last = 0; for (const k of ['send', 'mail']) { const f = l[k].bind(l); l[k] = (...x) => { const at = Math.max(last, performance.now() + 80 + Math.random() * 70); last = at; setTimeout(() => f(...x), at - performance.now()); }; } });
 const seen = await Promise.all([a, b].map((p) => wait(p, () => [...(__game.duel?.foes.values() ?? [])].some((f) => f.alive))));
 r.check(seen.every(Boolean), 'hai người thấy nhau');
+r.check(await g(a, () => __game.input.locked), 'vào võ đài là đã khóa chuột, rê là xoay được ngay');
+// Đủ hai người thì trận có giờ đếm ngược rồi mới cho đánh. Để mốc hạ cao cho bài thử không bị cắt ngang
+const begun = () => Promise.all([a, b].map((p) => wait(p, () => ['free', 'play'].includes(__game.duel?.phase), null, 15000))); await begun();
 r.check(await g(a, () => { const f = [...__game.duel.foes.values()][0]; return f.name === 'Mộ Kinh Vũ' && /^(hero|ready)/.test(f.rig.style.model) && __game.player.maxHp < 400; }), 'đúng tên, dung mạo, cảnh giới ngang nhau');
 const PART = process.argv[2] ?? 'het', fight = PART !== 'mang', net = PART !== 'danh';
-// Đứng đối mặt
-const face = async (d = 1.7) => { await g(a, (d) => { __game.player.place(0, 12, 0); __game.player.revive(); }, d); await g(b, (d) => { const p = __game.player; p.revive(); p.hp = p.maxHp; p.place(0, 12 + d, Math.PI); }, d); await wait(a, (d) => { const f = [...__game.duel.foes.values()][0]; return Math.abs(f.pos.z - 12 - d) < 0.3 && f.alive; }, d); await a.waitForTimeout(250); };
+// Đứng đối mặt, trong vòng kết giới của sân (tâm z 76)
+const face = async (d = 1.7) => { await g(a, (d) => { __game.player.place(0, 70, 0); __game.player.revive(); }, d); await g(b, (d) => { const p = __game.player; p.revive(); p.hp = p.maxHp; p.place(0, 70 + d, Math.PI); }, d); await wait(a, (d) => { const f = [...__game.duel.foes.values()][0]; return Math.abs(f.pos.z - 70 - d) < 0.3 && f.alive; }, d); await a.waitForTimeout(250); };
 if (fight) {
 await face();
 await b.keyboard.down('KeyW'); await b.waitForTimeout(10); await b.keyboard.up('KeyW');

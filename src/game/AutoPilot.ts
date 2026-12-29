@@ -1,6 +1,6 @@
 import type { ArmsId } from '../core/arms';
 import { SKILLS } from '../core/balance';
-import { wrapAngle } from '../core/math';
+import { reachOf } from '../core/heroArts';
 import { routeOn, siteAt, type SiteId } from '../core/sites';
 import { siteOf } from '../core/cave';
 import { SLOTS, type Action } from '../engine/InputManager';
@@ -32,6 +32,8 @@ export class AutoPilot {
 
   /** Nơi người chơi chỉ trên bản đồ. Tự chạy tới đó dù có đang treo máy hay không. */
   goal: { x: number; z: number } | null = null;
+  /** Địch đang nhắm, để camera nhìn theo khi không khóa ai. */
+  foe: Enemy | null = null;
   walk(x: number, z: number): void { this.goal = { x, z }; this.wp = -1; this.hand = 0; this.jams = 0; }
   private jams = 0;
   toggle(on = !this.on): void {
@@ -55,6 +57,7 @@ export class AutoPilot {
   update(dt: number): void {
     const { g } = this, { player: me, input } = g, l = g.vfx.blasts;
     for (let i = l.length - 1; i >= 0; i--) if ((l[i].left -= dt) <= 0) l.splice(i, 1);
+    const was = this.foe; this.foe = null; me.quarry = null;
     if (!this.on && !this.goal) return;
     this.release();
     if (g.state !== 'playing' || g.duel || !me.alive || (g.town && !this.goal)) return;
@@ -63,7 +66,7 @@ export class AutoPilot {
     this.think -= dt; this.dodgeT -= dt; this.strafe -= dt; this.detour -= dt;
     if (me.state === 'drink' || me.state === 'dodge') return;
     const foes = g.enemies.filter((e) => e.alive && e.alerted && e.distTo(me.pos) < 30);
-    if (foes.length) { this.resting = false; if (this.on) this.fight(foes); else this.goal = null; return; }
+    if (foes.length) { this.resting = false; this.foe = was?.alive ? was : null; if (this.on) this.fight(foes); else this.goal = null; return; }
     if (this.goal) {
       const t = this.goal; this.follow(t.x, t.z, dt);
       if (Math.hypot(t.x - me.pos.x, t.z - me.pos.z) < 1.5 || this.jams > 5) { this.goal = null; this.release(); }
@@ -80,13 +83,18 @@ export class AutoPilot {
     const open = foes.filter((e) => e.stealth < 0.7), near = (l: Enemy[]): Enemy | null => l.reduce<Enemy | null>((b, e) => (!b || me.distTo(e.pos) < me.distTo(b.pos) ? e : b), null);
     // Dọn quân lẻ trước rồi mới tới Boss, trừ khi Boss đang gãy thế
     const broken = open.find((e) => e.def.boss && e.brokenT > 0), foe = broken ?? near(open.filter((e) => !e.def.boss && me.distTo(e.pos) < 14)) ?? near(open);
+    this.foe = foe;
     if (!foe) { this.steer(-(me.pos.x - foes[0].pos.x), -(me.pos.z - foes[0].pos.z)); return; }
+    me.quarry = foe;
     const d = me.distTo(foe.pos) - foe.radius, dx = foe.pos.x - me.pos.x, dz = foe.pos.z - me.pos.z, { arms } = me, far = !!arms.shots, tight = foes.some((e) => e.attack && me.distTo(e.pos) < 4);
     if (me.hp < me.maxHp * PILOT.drink && me.potions > 0 && !tight) { this.press('potion'); return; }
     if (me.edge && me.element !== me.edge && this.think <= 0) { this.press('element'); this.think = 0.1; }
     // Đánh xa giữ khoảng cách và đi vòng, cận chiến áp sát
-    const want = far ? arms.range * 0.8 : arms.range + 0.35;
-    if (far && d < arms.range * 0.45) this.steer(-dx + dz * this.side * 0.9, -dz - dx * this.side * 0.9, true);
+    // Chiêu Q tầm ngắn của người đánh xa (vòng hoa quanh thân): đang rảnh chiêu thì áp vào tung rồi lại lùi ra
+    const want = far ? arms.range * 0.8 : arms.range + 0.35, reach = reachOf(arms.hero), dive = far && reach < arms.range * 0.45 && me.skills.has('wave') && g.skills.cooldowns.wave <= 0 && me.mp > me.maxMp * 0.35 && me.hp > me.maxHp * 0.35;
+    if (dive && d > reach - 0.6) this.steer(dx, dz, true);
+    else if (dive) this.steer(0, 0);
+    else if (far && d < arms.range * 0.45) this.steer(-dx + dz * this.side * 0.9, -dz - dx * this.side * 0.9, true);
     else if (d > want) this.steer(dx, dz, d > want + 4);
     else if (far) { if (this.strafe <= 0) { this.strafe = 1.2 + Math.random(); this.side = -this.side; } this.steer(dz * this.side, -dx * this.side); }
     if (this.think > 0) return;
@@ -104,7 +112,7 @@ export class AutoPilot {
     // Tầm hữu hiệu của E và R khác nhau theo binh khí
     const [near, far, ult] = REACH[me.arms.id];
     if (many && d < ult && me.skills.has('swords') && ready('swords')) return 'swords';
-    if (me.skills.has('wave') && d < (me.arms.wave.shot ? 10 : 4.4) && ready('wave') && spare > 0.3) return 'wave';
+    if (me.skills.has('wave') && d < reachOf(me.arms.hero) && ready('wave') && spare > 0.3) return 'wave';
     if (me.skills.has('dash') && d > near && d < far && ready('dash', 10)) return 'dash';
     return null;
   }
@@ -162,6 +170,6 @@ export class AutoPilot {
     }
     if (this.detour > 0) this.steer(dz * this.side + dx * 0.4, -dx * this.side + dz * 0.4, true); else this.steer(dx, dz, true);
     // Camera quay dần theo đường đi để người ngồi xem thấy phía trước
-    const cam = this.g.cam; cam.yaw = wrapAngle(cam.yaw + wrapAngle(Math.atan2(dx, dz) - cam.yaw) * (1 - Math.exp(-2.2 * dt)));
+    this.g.cam.lead(Math.atan2(dx, dz));
   }
 }

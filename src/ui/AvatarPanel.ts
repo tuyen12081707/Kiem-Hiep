@@ -7,7 +7,7 @@ import { iconFor, PATH_ICONS, slotClass, TOUCH_ICONS } from './icons';
 import { BEARDS, BROWS, defaultAvatar, FACE_LABELS, HAIR_NAMES, HAIR_STYLES, MARKS, FREE_OUTFITS, OUTFITS, PALETTES, PRESETS, randomAvatar, REGALIA_NAMES, type Avatar } from '../entities/Avatar';
 import { LOOKS, robeLook, type LookId } from '../core/rank';
 
-import { ARMS } from '../core/arms';
+import { armsOf } from '../core/heroArts';
 import { HEROES, heroOf } from '../core/heroes';
 import { READY_MADE } from '../entities/rigStyles';
 import { portrait } from './portraits';
@@ -167,11 +167,11 @@ export class AvatarPanel {
     });
     return grid;
   }
-  private bio(d: (typeof HEROES)[number]): HTMLElement {
+  static bio(d: (typeof HEROES)[number]): HTMLElement {
     const bio = h('div', 'bio'); bio.setAttribute('role', 'status'); bio.append(h('b', '', d.name), h('small', '', d.title), h('p', '', d.line));
-    const arms = ARMS[d.arms], p = h('p', 'arms'); p.append(h('i', '', arms.name), ` ${arms.desc}`);
+    const arms = armsOf(HEROES.indexOf(d)), p = h('p', 'arms'); p.append(h('i', '', arms.name), ` ${arms.desc}`);
     const t = h('p', 'arms trait-text'); t.append(h('i', '', arms.trait.name), ` ${arms.trait.desc}`);
-    const kit = h('div', 'kit'); kit.innerHTML = (['combo', 'wave', 'dash', 'swords'] as const).map((id) => `<div title="${artText(arms, id).desc}"><div class="slot small ${slotClass(id, d.arms)}">${iconFor(id, d.arms)}</div><span>${artText(arms, id).name}</span></div>`).join('');
+    const kit = h('div', 'kit'); kit.innerHTML = (['combo', 'wave', 'dash', 'swords'] as const).map((id) => `<div title="${artText(arms, id).desc}"><div class="slot small ${slotClass(id, d.arms)}">${iconFor(id, arms)}</div><span>${artText(arms, id).name}</span></div>`).join('');
     bio.append(p, t, kit);
     return bio;
   }
@@ -257,7 +257,7 @@ export class AvatarPanel {
     const foot = h('footer', READY_MADE ? 'two' : '');
     if (!READY_MADE) foot.append(this.button('Ngẫu nhiên', () => { this.avatar = { ...randomAvatar(a.sex), regalia: a.regalia, outfit: a.outfit }; this.set({}); }, 'btn'), this.button('Mặc định', () => { this.avatar = { ...defaultAvatar(a.sex), regalia: a.regalia, outfit: a.outfit, hat: false }; this.set({}); }, 'btn'));
     foot.append(this.button('Quay lại', () => (this.setup && !READY_MADE ? this.toPaths() : this.cb.cancel()), 'btn'), READY_MADE && this.setup ? this.button('Chọn đường tu', () => this.toPaths(), 'btn go') : this.button(this.doneLabel, () => this.finish(), 'btn go'));
-    panel.append(h('h2', '', READY_MADE ? 'Chọn Nhân Vật' : 'Dung Mạo'), READY_MADE ? this.bio(HEROES[a.hero]) : tabs, body, foot);
+    panel.append(h('h2', '', READY_MADE ? 'Chọn Nhân Vật' : 'Dung Mạo'), READY_MADE ? AvatarPanel.bio(HEROES[a.hero]) : tabs, body, foot);
     const scroll = this.root.querySelector('.body')?.scrollTop ?? 0, same = this.root.dataset.tab === String(this.tab);
     this.root.dataset.tab = String(this.tab);
     this.root.replaceChildren(panel, h('p', 'tip', TOUCH ? 'Vuốt trên nhân vật để xoay' : 'Kéo chuột trên nhân vật để xoay'));

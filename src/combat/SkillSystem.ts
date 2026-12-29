@@ -5,6 +5,7 @@ import { clamp01, distToSegment, TAU } from '../core/math';
 import type { ArtId, AttackDef, ProjectileSpec, SkillId, StrikeSpec } from '../core/types';
 import { ArtSystem, hotColor } from './ArtSystem';
 import { ArmsArts } from './ArmsArts';
+import { HeroArts } from './HeroArts';
 import { Companions } from './Companions';
 import { MoveSystem } from './MoveSystem';
 import type { Actor } from '../entities/Actor';
@@ -21,6 +22,7 @@ export class SkillSystem {
   readonly arts: ArtSystem;
   readonly aides: Companions;
   /** Lối đánh riêng của binh khí đang cầm. */ readonly arms: ArmsArts;
+  /** Chiêu Q riêng của từng nhân vật. */ readonly hero: HeroArts;
   private comboIndex = 0;
   private chain = 0;
   private comboTimer = 0;
@@ -30,15 +32,15 @@ export class SkillSystem {
   private orbit: { t: number; ids: number[]; launched: number } | null = null;
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Vector3();
-  constructor(private readonly ctx: GameContext) { this.moves = new MoveSystem(ctx); this.arts = new ArtSystem(ctx); this.aides = new Companions(ctx, ctx.engine.scene); this.arms = new ArmsArts(ctx, this.arts.kit); }
+  constructor(private readonly ctx: GameContext) { this.moves = new MoveSystem(ctx); this.arts = new ArtSystem(ctx); this.aides = new Companions(ctx, ctx.engine.scene); this.arms = new ArmsArts(ctx, this.arts.kit); this.hero = new HeroArts(ctx, this.arts.kit, this.arms); }
 
   reset(): void {
     for (const id of SKILL_IDS) this.cooldowns[id] = 0;
-    this.comboIndex = this.chain = 0; this.queued = false; this.waveDelay = -1; this.dash = null; this.dropOrbit(); this.moves.reset(); this.arts.reset(); this.aides.reset(); this.arms.reset();
+    this.comboIndex = this.chain = 0; this.queued = false; this.waveDelay = -1; this.dash = null; this.dropOrbit(); this.moves.reset(); this.arts.reset(); this.aides.reset(); this.arms.reset(); this.hero.reset(); this.ctx.player.rig.setGlow(0);
   }
   get dashing(): boolean { return this.dash !== null || this.arms.rushing; }
   /** Đã phóng chiêu xong, phần động tác còn lại hủy được bằng nhảy, né hay đòn khác. */
-  get cancelable(): boolean { return !this.dashing && this.waveDelay < 0 && !this.moves.busy && !this.arts.busy && (!this.orbit || this.orbit.launched > 0); }
+  get cancelable(): boolean { return !this.dashing && this.waveDelay < 0 && !this.moves.busy && !this.arts.busy && !this.hero.listening && (!this.orbit || this.orbit.launched > 0); }
   /** Số nhát liên hoàn vừa ra liền nhau. */
   get comboHits(): number { return this.comboTimer > 0 ? this.chain : 0; }
   /** Đang có nhát kế tiếp chờ nối. */
@@ -48,15 +50,15 @@ export class SkillSystem {
 
   /** Kiểm tra mở khóa, hồi chiêu, nội lực; trừ chi phí nếu dùng được. */
   private pay(id: SkillId): boolean {
-    const s = SKILLS[id], { player, events } = this.ctx;
+    const s = SKILLS[id], { player, events } = this.ctx, name = artText(player.arms, id).name;
     const fail = (text: string): boolean => { events.emit('notice', { text, tone: 'warn' }); this.ctx.sound('deny'); return false; };
-    if (!this.unlocked(id)) return fail(player.skills.has(id) ? `Chưa mang theo ${s.name} — chọn trong bảng tu luyện (C)` : `Chưa lĩnh ngộ ${s.name} — đả tọa (C) để mở khóa`);
+    if (!this.unlocked(id)) return fail(player.skills.has(id) ? `Chưa mang theo ${name} — chọn trong bảng tu luyện (C)` : `Chưa lĩnh ngộ ${name} — đả tọa (C) để mở khóa`);
     if (this.cooldowns[id] > 0) return false;
     const cost = s.mp * player.costMul;
     if (player.mp < cost) return fail('Nội lực không đủ');
     player.mp -= cost;
     this.cooldowns[id] = s.cooldown * player.hasteOf(id);
-    events.emit('skill', { id, name: artText(player.arms, id).name, element: player.element });
+    events.emit('skill', { id, name, element: player.element });
     return true;
   }
 
@@ -125,6 +127,7 @@ export class SkillSystem {
     if (!this.pay('wave')) return false;
     const { player } = this.ctx;
     this.arms.spendIntent();
+    if (this.hero.cast()) return true;
     if (!player.arms.wave.shot) { this.arms.flurry(); return true; }
     this.mark = player.aimAssist(16);
     player.beginCast(0.52);
@@ -144,6 +147,8 @@ export class SkillSystem {
     vfx.flashLight(from.x, from.y, from.z, this.hot, 26);
     vfx.dust(from.x, player.pos.y, from.z, 10, 2.2, DUSTY, 0.3);
     if (!player.arms.shots) this.ctx.spells.show('wave', player.pos.x, player.pos.z, player.yaw);
+    // Tên xuyên mây: đi tới đâu mây vỡ thành vòng tới đó
+    if (player.arms.id === 'cung') { const yaw = player.yaw, c = this.hot; for (let i = 1; i < 4; i++) this.arts.kit.after(i * 0.085, () => this.ctx.spells.sigil(new THREE.Vector3(from.x + Math.sin(yaw) * i * 2.6, from.y + 0.2, from.z + Math.cos(yaw) * i * 2.6), yaw, 0.75 + i * 0.35, c, 0.42)); }
     this.ctx.sound('wave');
     cam.shake(0.24);
     cam.kick(4);
@@ -268,8 +273,9 @@ export class SkillSystem {
     this.arts.update(dt);
     this.aides.update(dt);
     this.arms.update(dt);
+    this.hero.update(dt);
   }
   /** Bị đánh gãy giữa lúc vận công thì kiếm khí chưa phóng sẽ tan. */
-  interrupt(): void { this.waveDelay = -1; this.queued = false; this.moves.interrupt(); this.arts.interrupt(); this.arms.interrupt(); }
+  interrupt(): void { this.ctx.player.rig.setGlow(0); this.waveDelay = -1; this.queued = false; this.moves.interrupt(); this.arts.interrupt(); this.arms.interrupt(); this.hero.interrupt(); }
 }
 const DUSTY = new THREE.Color(0.4, 0.42, 0.36);

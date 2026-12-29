@@ -2,7 +2,7 @@ import { goFullscreen, TOUCH } from './device';
 import { browserStore, SaveStore, type Progress, type Settings } from './SaveStore';
 
 export type Action =
-  | 'attack' | 'guard' | 'wave' | 'dash' | 'swords' | 'jump' | 'dodge' | 'lock' | 'interact' | 'potion' | 'meditate' | 'fly' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'element' | 'auto' | 'relic1' | 'relic2' | 'map' | 'cultivate' | 'pause' | 'cheat' | 'chat' | 'targetNext';
+  | 'attack' | 'guard' | 'wave' | 'dash' | 'swords' | 'jump' | 'dodge' | 'lock' | 'interact' | 'potion' | 'meditate' | 'fly' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'element' | 'auto' | 'relic1' | 'relic2' | 'map' | 'cultivate' | 'pause' | 'cheat' | 'chat' | 'targetNext' | 'behind';
 /** Bốn ô chiêu, phím 1 đến 4. */
 export const SLOTS = ['slot1', 'slot2', 'slot3', 'slot4'] as const;
 type Held = 'forward' | 'back' | 'left' | 'right' | 'guard' | 'sprint' | 'up';
@@ -38,7 +38,18 @@ export class InputManager {
   private fed = false;
   private lookX = 0;
   private lookY = 0;
+  /** Quán tính sau khi nhấc ngón, điểm ảnh mỗi giây. */
+  private glideX = 0;
+  private glideY = 0;
+  /** Đang kéo chuột trên nền, để vẫn xoay được khi trình duyệt không cho khóa con trỏ. */
+  private grab = false;
+  /** Đảo trục dọc. */
+  flip = false;
   private wantLock = false;
+  /** Con trỏ đang được thả cho người treo máy: giữ phím chạy là cầm lái, khi đó rê chuột xoay được mà khỏi phải nhấp. */
+  loose = false;
+  /** Trình duyệt vừa từ chối khóa con trỏ, hay gặp khi bấm Esc rồi chơi tiếp ngay: số lần phím chạy kế tiếp được thử lại. */
+  private retry = 0;
   /** true khi game đang nhận điều khiển nhân vật (không ở menu). */
   active = false;
   sensitivity = 1;
@@ -62,18 +73,19 @@ export class InputManager {
       // macOS không gửi keyup cho các phím nhấn kèm Cmd
       if (e.key === 'Meta') this.held.clear();
     });
-    window.addEventListener('blur', () => { this.held.clear(); this.mouseGuard = this.mouseAttack = false; this.clear(); });
+    window.addEventListener('blur', () => { this.held.clear(); this.mouseGuard = this.mouseAttack = this.grab = false; this.clear(); });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.active || TOUCH) return;
-      e.preventDefault();
+      e.preventDefault(); this.grab = true;
       if (!this.locked) this.requestLock();
       if (e.button === 0) { this.press('attack'); this.mouseAttack = true; }
       else if (e.button === 1) this.press('lock');
       else if (e.button === 2) { this.press('guard'); this.mouseGuard = true; }
     });
-    window.addEventListener('mouseup', (e) => { if (e.button === 2) this.mouseGuard = false; if (e.button === 0) this.mouseAttack = false; });
+    window.addEventListener('mouseup', (e) => { if (!e.buttons) this.grab = false; if (e.button === 2) this.mouseGuard = false; if (e.button === 0) this.mouseAttack = false; });
     window.addEventListener('mousemove', (e) => {
-      if (!this.active) return;
+      // Con trỏ đang tự do thì người chơi đưa chuột đi bấm nút, đừng quay camera theo
+      if (!this.active || !(this.locked || this.grab || (this.loose && this.steering))) return;
       // Khi vừa khóa chuột, vài trình duyệt báo một cú nhảy rất lớn; chặn lại để camera không giật.
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
       this.lookX += e.movementX;
@@ -93,18 +105,19 @@ export class InputManager {
   }
 
   get locked(): boolean { return document.pointerLockElement === this.canvas; }
-  requestLock(): void {
+  requestLock(tries = 3): void {
     if (TOUCH) { goFullscreen(); return; }
+    this.retry = 0;
     if (this.locked || !this.canvas.requestPointerLock) return;
     // Có thể bị từ chối (vừa nhấn Esc xong, trong iframe...). Game vẫn chơi được, click lần sau sẽ thử lại.
     try {
       const r = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
-      if (r && typeof r.then === 'function') r.then(() => { this.wantLock = true; }, () => { this.wantLock = false; });
+      if (r && typeof r.then === 'function') r.then(() => { this.wantLock = true; }, () => { this.wantLock = false; this.retry = tries; });
       else this.wantLock = true;
     } catch { this.wantLock = false; }
   }
   releaseLock(): void {
-    this.wantLock = false;
+    this.wantLock = false; this.retry = 0;
     if (this.locked) document.exitPointerLock();
   }
   private keydown(e: KeyboardEvent): void {
@@ -117,6 +130,8 @@ export class InputManager {
     // Hộp mật lệnh lấy tiêu điểm ngay, phải chặn để chữ K không rơi vào ô nhập
     if (a === 'cheat') e.preventDefault();
     if (a === 'pause' || a === 'cultivate' || a === 'cheat' || a === 'map' || (a === 'chat' && this.active)) { if (a === 'chat') e.preventDefault(); this.onUiAction(a); return; }
+    // Chỉ phím chạy: phím mở bảng hay bật treo máy lại đang muốn thả chuột
+    if (this.active && HOLD[e.code] && this.retry > 0 && !this.loose) this.requestLock(this.retry - 1);
     if (a && this.active) this.press(a);
   }
   press(a: Action): void {
@@ -128,12 +143,18 @@ export class InputManager {
   private dropFed(): void { if (this.fed) { this.buffer.delete('attack'); this.fed = false; } }
   setStick(f: number, r: number, sprint: boolean): void { this.stick.f = f; this.stick.r = r; this.stick.sprint = sprint; }
   setTouch(h: 'guard' | 'up' | 'attack', on: boolean): void { this.touch[h] = on; if (h === 'attack' && !on) this.dropFed(); }
-  addLook(dx: number, dy: number): void { if (this.active) { this.lookX += dx; this.lookY += dy; } }
+  addLook(dx: number, dy: number): void { if (this.active) { this.lookX += dx; this.lookY += dy; this.glideX = this.glideY = 0; } }
+  /** Nhấc ngón khi đang vuốt: trôi thêm một chút rồi dừng. */
+  glide(vx: number, vy: number): void { if (this.active) { this.glideX = vx; this.glideY = vy; } }
+  stopLook(): void { this.lookX = this.lookY = this.glideX = this.glideY = 0; }
   /** Hướng di chuyển đang giữ: f tiến/lùi, r phải/trái. */
   /** Người chơi đang tự cầm lái. */
   get steering(): boolean { return this.active && !!(this.stick.f || this.stick.r || this.touch.guard || this.mouseGuard || [...this.held].some((c) => HOLD[c] && HOLD[c] !== 'up')); }
   direction(): { f: number; r: number } {
-    if (this.active && (this.pilot.f || this.pilot.r)) return { f: this.pilot.f, r: this.pilot.r };
+    return this.active && (this.pilot.f || this.pilot.r) ? { f: this.pilot.f, r: this.pilot.r } : this.hands;
+  }
+  /** Hướng do chính tay người chơi giữ, không tính tay lái tự động. */
+  get hands(): { f: number; r: number } {
     if (this.active && (this.stick.f || this.stick.r)) return { f: this.stick.f, r: this.stick.r };
     return { f: (this.isHeld('forward') ? 1 : 0) - (this.isHeld('back') ? 1 : 0), r: (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0) };
   }
@@ -157,15 +178,21 @@ export class InputManager {
     for (const c of this.held) if (HOLD[c] === h) return true;
     return false;
   }
-  takeLook(): { x: number; y: number } {
-    const r = { x: this.lookX * this.sensitivity, y: this.lookY * this.sensitivity };
-    this.lookX = this.lookY = 0;
-    return r;
+  /** Phần xoay của khung này. Có dt thì trải ra chừng một hai khung cho êm tay, không có thì lấy hết ngay. */
+  takeLook(dt?: number): { x: number; y: number } {
+    if (dt && (this.glideX || this.glideY)) {
+      this.lookX += this.glideX * dt; this.lookY += this.glideY * dt;
+      const k = Math.exp(-11 * dt); this.glideX *= k; this.glideY *= k;
+      if (Math.hypot(this.glideX, this.glideY) < 20) this.glideX = this.glideY = 0;
+    }
+    const k = dt === undefined || Math.abs(this.lookX) + Math.abs(this.lookY) < 0.3 ? 1 : 1 - Math.exp(-70 * dt), x = this.lookX * k, y = this.lookY * k;
+    this.lookX -= x; this.lookY -= y;
+    return { x: x * this.sensitivity, y: y * this.sensitivity * (this.flip ? -1 : 1) };
   }
   /** Bỏ thao tác đang chờ. Phím đang giữ vẫn được nhớ để qua cổng hay đóng bảng xong vẫn chạy tiếp. */
   clear(): void {
     this.buffer.clear();
-    this.lookX = this.lookY = 0;
+    this.stopLook();
   }
 
   loadProgress(): Progress | null { return this.saves.load(); }

@@ -26,6 +26,7 @@ export interface CharacterModel {
   /** Vị trí khớp con so với khớp cha khi xương thẳng hàng với bộ tư thế trong clips.ts. */
   local: Record<JointName, THREE.Vector3>;
   hipY: number; thigh: number; shin: number;
+  /** Mũi và gót đế giày trong hệ của cổ chân. */ sole: Record<'R' | 'L', { toe: THREE.Vector3; heel: THREE.Vector3 }>;
   grip: Record<'R' | 'L', THREE.Vector3>;
   face: FaceMarks | null;
   /** Nửa bề ngang, trước, sau và độ cao so với hông của thắt lưng. */
@@ -115,7 +116,13 @@ async function load(loader: GLTFLoader, id: ModelId): Promise<void> {
     pieces.push({ part, region, count: n, position: pos, normal: nor, uv: at.uv ? floats(at.uv as THREE.BufferAttribute, 2) : new Float32Array(n * 2), ao: col, skinIndex: si, skinWeight: sw, index: lighten(Uint32Array.from((g.index as THREE.BufferAttribute).array), pos, region, isHero(id) || (CAST_MODELS as readonly string[]).includes(id)), morphs });
   });
   const grip = Object.fromEntries((['R', 'L'] as const).map((s) => [s, new THREE.Vector3(...meta.grip[s]).sub(bind[`ha${s}`]).applyQuaternion(rot[`ha${s}`].clone().invert())])) as Record<'R' | 'L', THREE.Vector3>;
-  MODELS.set(id, { pieces, bind, inverses, local, hipY, thigh, shin, grip, face: meta.face, waist, headY: meta.headC[1], top: meta.top, ready });
+  const sole = Object.fromEntries((['R', 'L'] as const).map((s) => {
+    const j = JOINTS.indexOf(`ft${s}`), o = bind[`ft${s}`], pts: [number, number][] = [];
+    for (const p of pieces) for (let i = 0; i < p.count; i++) { let w = 0; for (let k = 0; k < 4; k++) if (p.skinIndex[i * 4 + k] === j) w += p.skinWeight[i * 4 + k]; if (w > 0.6) pts.push([p.position[i * 3 + 1], p.position[i * 3 + 2]]); }
+    const low = pts.length ? Math.min(...pts.map((p) => p[0])) : 0, flat = pts.filter((p) => p[0] < low + 0.025).map((p) => p[1]), z1 = flat.length ? Math.max(...flat) : o.z + 0.16, z0 = flat.length ? Math.min(...flat) : o.z - 0.07;
+    return [s, { toe: new THREE.Vector3(o.x, low, z1).applyMatrix4(inverses[j]), heel: new THREE.Vector3(o.x, low, z0).applyMatrix4(inverses[j]) }];
+  })) as CharacterModel['sole'];
+  MODELS.set(id, { pieces, bind, inverses, local, hipY, thigh, shin, sole, grip, face: meta.face, waist, headY: meta.headC[1], top: meta.top, ready });
 }
 /** Nạp mọi nhân vật trước khi vào game, nhờ vậy CharacterRig dựng đồng bộ như trước. */
 export async function loadCharacterModels(onProgress: (k: number) => void = () => {}, ids: ModelId[] = IDS): Promise<void> {

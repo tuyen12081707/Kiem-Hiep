@@ -36,6 +36,44 @@
             ".validate": "$slot.matches(/^[0-5]$/) && newData.isString() && newData.val().length <= 4000"
           }
         },
+        "meta": {
+          ".read": "auth != null && $room.matches(/^[a-z0-9]{1,12}$/)",
+          ".write": "auth != null && $room.matches(/^[a-z0-9]{1,12}$/) && ((newData.exists() && root.child('pk').child($room).child('slots').child(newData.child('h').val()).child('uid').val() === auth.uid && (!data.exists() || data.child('h').val() === newData.child('h').val() || (!root.child('pk').child($room).child('slots').child(data.child('h').val()).exists() || root.child('pk').child($room).child('slots').child(data.child('h').val()).child('t').val() < now - 30000))) || (!newData.exists() && data.exists() && (root.child('pk').child($room).child('slots').child(data.child('h').val()).child('uid').val() === auth.uid || (!root.child('pk').child($room).child('slots').child(data.child('h').val()).exists() || root.child('pk').child($room).child('slots').child(data.child('h').val()).child('t').val() < now - 30000))))",
+          ".validate": "newData.hasChildren(['h', 'n', 's', 'g', 'at'])",
+          "h": {
+            ".validate": "newData.isString() && newData.val().matches(/^[0-5]$/)"
+          },
+          "n": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000"
+          },
+          "s": {
+            ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 900"
+          },
+          "g": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 50"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= now + 60000"
+          },
+          "sd": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= now + 60000"
+          },
+          "c": {
+            ".validate": "newData.isString() && newData.val().length < 7"
+          },
+          "k": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999"
+          },
+          "r": {
+            ".validate": "newData.isString() && newData.val().length < 900"
+          },
+          "e": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= now + 60000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
         "mail": {
           "$to": {
             ".read": "auth != null && root.child('pk').child($room).child('slots').child($to).child('uid').val() === auth.uid",

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { ARMS, type ArmsDef } from '../core/arms';
-import { HEROES } from '../core/heroes';
+import type { ArmsDef } from '../core/arms';
+import { armsOf } from '../core/heroArts';
 import { buildMods, CRIT_BASE, newBuild, rootBonus, type Build, type Mods, type TalentId } from '../core/build';
 import { ARMS_ART, COUNTER, COUNTERS, ART, ART_IDS, type Loadout, type SlotArt, CANCEL, COMBAT, ELEMENTS, ELEMENT_INFO, MEDITATE, MOVE, PLAYER, PLAYER_EXECUTE, POWER, REALM, REALMS, SKILLS, UPGRADES, UPGRADE_IDS } from '../core/balance';
 import { clamp, clamp01, damp, wrapAngle } from '../core/math';
@@ -39,7 +39,7 @@ export class Player extends Actor {
   private stateT = 0;
   private armor = false;
   private readonly velocity = new THREE.Vector2();
-  private readonly wish = new THREE.Vector2();
+  readonly wish = new THREE.Vector2();
   private airJumps = 0;
   private dodgeCd = 0;
   private dodgeYaw = 0;
@@ -168,12 +168,12 @@ export class Player extends Actor {
   carry(id: ArtId): boolean { return this.do({ t: 'carry', id }).ok; }
   canLearn(id: SkillId): boolean { const s = SKILLS[id]; return !this.skills.has(id) && s.cost > 0 && this.stones >= s.cost && this.realm >= s.realm && fits({ path: this.build.path, dao: this.hold.dao }, id); }
   learn(id: SkillId): boolean { return this.do({ t: 'learn', id }).ok; }
-  /** Binh khí đi theo nhân vật đã chọn. */
-  arms: ArmsDef = ARMS.kiem;
+  /** Binh khí và chiêu Q đi theo nhân vật đã chọn. */
+  arms: ArmsDef = armsOf(0);
   /** Đổi diện mạo. faceOnly chỉ nắn lưới mặt nên kéo thanh trượt vẫn mượt. */
   setAvatar(a: Avatar, faceOnly = false): void {
     if (faceOnly) { this.rig.applyFace(a.face); return; }
-    this.arms = ARMS[HEROES[a.hero]?.arms ?? 'kiem'];
+    this.arms = armsOf(a.hero);
     // Mẫu của nhân vật này chưa nạp: giữ hình cũ tới khi tải xong, tải hỏng thì mặc tạm mẫu có sẵn
     const style = avatarStyle(a), turn = ++this.dressing, wear = (): void => { if (turn === this.dressing) this.dressUp(style); };
     if (hasModel(style.model)) wear(); else void ensureModel(style.model).then(wear);
@@ -221,6 +221,8 @@ export class Player extends Actor {
 
   // ───────────── Phòng thủ ─────────────
   guardInfo(from: THREE.Vector3): Omit<GuardInput, 'kind'> {
+    // Thính Phong Kiếm: trong nhịp lắng nghe, đòn nào gạt được thì tự gạt
+    if (this.ctx.skills.hero.listening) return { invulnerable: this.invuln > 0, guarding: true, sincePress: 0, parryWindow: 1, angle: 0, canGuard: true };
     const canGuard = this.brokenT <= 0 && this.hurtT <= 0 && (this.state === 'free' || this.state === 'meditate') && (!this.attack || this.attack.phase !== 'active') && this.attack?.def.id !== 'execute';
     return { invulnerable: this.invuln > 0 || this.attack?.def.id === 'execute', guarding: this.guarding, sincePress: this.sincePress, parryWindow: this.parryWindow, angle: wrapAngle(this.yawTo(from) - this.yaw), canGuard };
   }
@@ -241,6 +243,7 @@ export class Player extends Actor {
     this.yaw = this.yawTo(src.pos);
     this.rig.playFor('parry', 0.3);
     this.ctx.skills.arms.onParry();
+    this.ctx.skills.hero.answer();
   }
   /** Nhát chém đang vung chém rơi được tên bắn tới trước mặt. */
   private cutShots(): void {
@@ -411,8 +414,10 @@ export class Player extends Actor {
     else if (this.state === 'meditate') { this.state = 'free'; this.rig.stop(0.35); }
   }
   /** Tự xoay về mục tiêu hợp lý gần nhất khi ra đòn. */
+  /** Mục tiêu do treo máy chọn: vừa chạy vòng vừa ra chiêu thì chiêu vẫn bay về địch, không theo hướng chạy. */
+  quarry: Actor | null = null;
   aimAssist(range: number, toward?: number, cone = 0.95): Actor | null {
-    const lock = this.ctx.lockTarget;
+    const lock = this.ctx.lockTarget ?? this.quarry;
     if (lock?.alive) { this.yaw = this.yawTo(lock.pos); return lock; }
     const want = toward ?? (this.wish.lengthSq() > 0.01 ? Math.atan2(this.wish.x, this.wish.y) : this.yaw);
     let best: Actor | null = null, score = Infinity;

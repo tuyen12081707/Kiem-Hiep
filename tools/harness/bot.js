@@ -8,7 +8,7 @@ window.__bot=(opt)=>{ const g=__game, cv=g.engine.renderer.domElement, log=[], s
  // Giữ hướng vài tick rồi nhấn chiêu, như người chơi ra biến chiêu
  let mod=null, modT=0, airT=0; const combo=(k,dir)=>{ mod=dir||[null,'KeyS','KeyW','KeyA','KeyD'][Math.floor(Math.random()*5)]; if(mod){ hold('KeyW',mod==='KeyW'); hold(mod,true); modT=4; } else hold('KeyW',false); tap(k); };
  let decided=new WeakMap(), cd=0, wp=0, area='', stuck=0, last=[0,0], shopT=0, side=1;
- const look=yaw=>{ const d=wrap(yaw-g.cam.yaw); if(Math.abs(d)>.03) window.dispatchEvent(new MouseEvent('mousemove',{movementX:-Math.max(-300,Math.min(300,d/.0023*.35))})); };
+ const look=yaw=>{ const d=wrap(yaw-g.cam.yaw); if(Math.abs(d)>.03) g.input.addLook(-Math.max(-300,Math.min(300,d/.0023*.35)),0); };
  const moveTo=(x,z)=>{ const p=g.player.pos, yaw=Math.atan2(x-p.x,z-p.z); look(yaw); hold('KeyW',Math.abs(wrap(yaw-g.cam.yaw))<1); hold('KeyS',false); };
  const foesNear=()=>g.enemies.filter(e=>e.alive).length;
  const mark=(m)=>{ st.lastMark=st.t; st.marks.push([+(st.t).toFixed(1),m]); };

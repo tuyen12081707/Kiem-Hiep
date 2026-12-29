@@ -5,6 +5,7 @@ export const PK = {
   slots: 6, publicRooms: 16,
   /** Nhịp gửi và độ trễ dựng hình, ms. Trễ hơn một nhịp gửi rưỡi thì chuyển động không giật. */
   sendEvery: 100, idleEvery: 500, delay: 160, stale: 4000, hiddenKick: 8000,
+  /** Im lặng quá chừng này thì coi như đã rời trận dù máy chủ chưa hay (điện thoại khóa màn hình). Dài hơn hiddenKick để liếc sang tab khác không bị xử thua. */ away: 10000,
   /** Mọi người vào võ đài cùng cảnh giới và cùng số tầng tu luyện để không ai hơn ai nhờ cày. */
   realm: 2, upgrades: 4, damage: 0.42, execute: 1.9, maxHit: 0.45, maxReflect: 0.1,
   /** Một người không thể lấy quá chừng này máu của mình trong một loạt đòn; hồi lại theo giây. */
@@ -17,7 +18,9 @@ export const PK = {
 export type Num = number;
 export type NetEvent = [seq: number, t: number, kind: string, ...args: (number | string)[]];
 export interface NetState { t: number; x: number; y: number; z: number; yaw: number; speed: number; dirX: number; dirZ: number; vy: number; flags: number; hp: number; maxHp: number; posture: number; maxPosture: number; element: number; kills: number; deaths: number; events: NetEvent[] }
-export const FLAG = { grounded: 1, guard: 2, alive: 4, broken: 8, combat: 16, zen: 32, sit: 64, fly: 128 } as const;
+export const FLAG = { grounded: 1, guard: 2, alive: 4, broken: 8, combat: 16, zen: 32, sit: 64, fly: 128, /** Đứng ngoài xem hiệp Nhất Kiếm. */ out: 256, /** Đã bấm Đấu lại. */ ready: 512 } as const;
+/** Từ bit này trở lên của flags là nhãn trận (tagOf). Nhét vào đây vì bản cũ đòi gói đúng số trường, thêm trường là bị bỏ cả gói. */
+export const TAG_BIT = 10;
 const KEYS = ['t', 'x', 'y', 'z', 'yaw', 'speed', 'dirX', 'dirZ', 'vy', 'flags', 'hp', 'maxHp', 'posture', 'maxPosture', 'element', 'kills', 'deaths'] as const;
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 export function packState(s: NetState, max: number = PK.packet): string {

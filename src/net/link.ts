@@ -1,10 +1,11 @@
 import type { Database, DatabaseReference } from 'firebase/database';
+import { parseBout, type BoutMeta } from '../core/bout';
 import { CAVE, parseFoes, parseMeta, type CaveMeta } from '../core/cave';
 import { packCall, parseCall, TOWN, type Call } from './town';
 import { packMail, packState, parseMail, parseState, PK, type NetMail, type NetState } from './wire';
 
 export interface Peer { slot: string; name: string; look: string; uid: string; card: string }
-export interface LinkEvents { join(p: Peer): void; leave(slot: string): void; state(slot: string, s: NetState): void; mail?(from: string, m: NetMail): void; call?(from: string, c: Call): void; say?(slot: string, text: string): void; /** Bí Cảnh: thư thô, gói quái và thẻ phòng của trưởng đội. */ raw?(from: string, m: string): void; foes?(raw: string): void; meta?(m: CaveMeta | null): void; lost(): void }
+export interface LinkEvents { join(p: Peer): void; leave(slot: string): void; state(slot: string, s: NetState): void; mail?(from: string, m: NetMail): void; call?(from: string, c: Call): void; say?(slot: string, text: string): void; /** Bí Cảnh: thư thô, gói quái và thẻ phòng của trưởng đội. */ raw?(from: string, m: string): void; foes?(raw: string): void; meta?(m: CaveMeta | null): void; /** Võ đài: thẻ thể lệ. ok là false khi máy chủ chưa có luật cho thẻ này. */ bout?(m: BoutMeta | null, ok: boolean): void; /** Người trong phòng vừa đổi nhân vật. */ dress?(slot: string, look: string): void; lost(): void }
 /** Hai nơi gặp nhau dùng chung cách giữ chỗ: võ đài và Tiên Thành. root trùng với nhánh trong database.rules.json. */
 export interface Place { root: 'pk' | 'town' | 'cave'; slots: number; publicRooms: number; prefix: string; packet: number; full: string; packed: string }
 export const ARENA: Place = { root: 'pk', slots: PK.slots, publicRooms: PK.publicRooms, prefix: 'chung', packet: PK.packet, full: 'Phòng này đã đủ người.', packed: 'Các võ đài đều kín chỗ, thử lại sau ít phút.' };
@@ -61,6 +62,8 @@ export class Link {
   private closed = false;
   private online = true;
   private letters = 0;
+  /** Cộng vào performance.now() thì ra giờ máy chủ. Không dựa vào đồng hồ của máy vì có máy chạy lệch cả chục phút. */
+  private lag = Date.now() - performance.now();
   private constructor(private readonly rt: Rt, private readonly base: Database, private readonly root: DatabaseReference, private readonly place: Place, readonly room: string, readonly slot: string, readonly uid: string, private readonly stamp: string) {}
 
   /** room rỗng: tự tìm phòng chung đang có người mà còn chỗ. */
@@ -114,6 +117,7 @@ export class Link {
     return l;
   }
 
+  now(): number { return performance.now() + this.lag; }
   listen(on: LinkEvents): void {
     const { rt, root, slot } = this, child = (p: string): DatabaseReference => rt.child(root, p);
     const peer = (s: { key: string | null; val(): unknown }): void => { const v = s.val() as { name?: unknown; look?: unknown; uid?: unknown; card?: unknown } | null; if (s.key && s.key !== slot && typeof v?.name === 'string' && typeof v.look === 'string') on.join({ slot: s.key, name: v.name, look: v.look, uid: typeof v.uid === 'string' ? v.uid : '', card: typeof v.card === 'string' ? v.card : '' }); };
@@ -127,6 +131,10 @@ export class Link {
       // Chỗ của mình mất hoặc đã sang tay người khác thì coi như rớt, kể cả khi chuyện đó xảy ra lúc còn đang tải
       rt.onValue(child(`slots/${slot}/s`), (s) => { if (s.val() !== this.stamp && !this.closed) on.lost(); }),
       rt.onChildAdded(child('state'), got), rt.onChildChanged(child('state'), got),
+      rt.onValue(rt.ref(this.base, '.info/serverTimeOffset'), (s) => { this.lag = Date.now() + (Number(s.val()) || 0) - performance.now(); }),
+      // Dấu giờ đổi mỗi hai mươi giây cũng báo về đây, nên bên nhận phải tự xem dung mạo có đổi thật không
+      ...(on.dress ? [rt.onChildChanged(child('slots'), (s) => { const v = s.val() as { look?: unknown } | null; if (s.key && s.key !== slot && typeof v?.look === 'string') on.dress?.(s.key, v.look); })] : []),
+      ...(on.bout ? [rt.onValue(child('meta'), (s) => on.bout?.(parseBout(s.val()), true), () => on.bout?.(null, false))] : []),
       rt.onChildAdded(child(`mail/${slot}`), (s) => { const v = s.val() as { f?: unknown; m?: unknown } | null, m = this.place === ARENA ? parseMail(v?.m) : null, c = this.place === CITY ? parseCall(v?.m) : null; void rt.remove(s.ref).catch(() => {}); if (typeof v?.f !== 'string') return; if (m) on.mail?.(v.f, m); if (c) on.call?.(v.f, c); if (this.place.root === 'cave' && typeof v.m === 'string') on.raw?.(v.f, v.m); }),
       ...(this.place.root === 'cave' ? [rt.onValue(child('meta'), (s) => on.meta?.(parseMeta(s.val()))), rt.onValue(child('foes'), (s) => { const v: unknown = s.val(); if (typeof v === 'string') on.foes?.(v); })] : []),
       ...(this.place === CITY ? [rt.onChildAdded(child('say'), said), rt.onChildChanged(child('say'), said)] : []),
@@ -138,6 +146,13 @@ export class Link {
   mail(to: string, m: NetMail): void { this.post(to, packMail(m)); }
   call(to: string, c: Call): void { this.post(to, packCall(c)); }
   raw(to: string, m: string): void { this.post(to, m); }
+  // ───────────── Võ đài ─────────────
+  /** Ghi thẻ thể lệ. Luật chỉ nhận của chủ phòng, hoặc của người đang ngồi khi chủ phòng đã đi. */
+  async postBout(m: BoutMeta): Promise<boolean> { if (this.closed) return false; try { await timeout(this.rt.set(this.rt.child(this.root, 'meta'), m), 6000); return true; } catch { return false; } }
+  /** Người cuối cùng rời phòng thì xóa thẻ. */
+  async dropBout(): Promise<void> { await this.rt.remove(this.rt.child(this.root, 'meta')).catch(() => {}); }
+  /** Đổi dung mạo ngay tại chỗ đang ngồi. */
+  dress(look: string): void { if (!this.closed) this.rt.update(this.rt.child(this.root, `slots/${this.slot}`), { look, t: this.rt.serverTimestamp() }).catch(() => {}); }
   // ───────────── Bí Cảnh ─────────────
   /** Những chỗ đang có người khác ngồi, không tính người đã rớt mạng từ lâu. */
   async others(): Promise<string[]> { const v = (await timeout(this.rt.get(this.rt.child(this.root, 'slots')))).val() as Record<string, { t?: number }> | null, skew = await clock(this.rt, this.base); return Object.entries(v ?? {}).filter(([k, q]) => k !== this.slot && typeof q.t === 'number' && q.t > Date.now() + skew - PK.seatLost).map(([k]) => k); }

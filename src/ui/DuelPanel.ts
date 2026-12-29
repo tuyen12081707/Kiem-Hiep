@@ -1,10 +1,12 @@
+import { parseRule, type Rule } from '../core/bout';
 import { cleanName, randomName } from '../core/build';
 import type { Rank } from '../game/Duel';
 import { cleanRoom } from '../net/wire';
+import { ruleChips } from './BoutPanel';
 import { TOUCH_ICONS } from './icons';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; };
-const LAST = 'than-kiem-luc.vodai';
+const LAST = 'than-kiem-luc.vodai', LAW = 'than-kiem-luc.thele';
 
 export interface Gate { title: string; lead: string; open: string; join: string; wait: string; privacy: string; invite: string; stay?: string }
 export const DUEL_GATE: Gate = { title: 'Tỷ Thí Võ Đài', lead: 'Đấu với người thật, tối đa 6 người một phòng. Mọi người ngang cảnh giới, thắng thua do tay nghề.', open: 'Vào võ đài chung', join: 'Vào phòng bạn bè', wait: 'Đang tìm đối thủ...', invite: 'phong', privacy: 'Người cùng phòng sẽ thấy tên hiệu và dung mạo nhân vật của bạn, kể cả khuôn mặt nặn theo ảnh. Ảnh gốc không bao giờ được gửi đi.' };
@@ -20,7 +22,10 @@ export class DuelPanel {
   private readonly note = el('p', 'note');
   private readonly buttons: HTMLButtonElement[] = [];
   private busy = false;
-  constructor(private readonly go: (room: string, name: string) => Promise<string | null>, private readonly gate: Gate = DUEL_GATE) {
+  /** Thể lệ mình chọn, chỉ có hiệu lực khi mình là người mở phòng. */
+  private law: Rule = parseRule(null);
+  /** fighter: thẻ Xuất chiến, chỉ có ở cửa võ đài. */
+  constructor(private readonly go: (room: string, name: string, law: Rule) => Promise<string | null>, private readonly gate: Gate = DUEL_GATE, private readonly fighter: (() => HTMLElement) | null = null) {
     const form = el('form', 'panel duel'), pick = (text: string, cls: string, run: () => void): HTMLButtonElement => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', run); this.buttons.push(b); return b; };
     for (const [i, max, label] of [[this.name, 18, 'Tên hiệu'], [this.room, 12, 'Mã phòng']] as const) { i.type = 'text'; i.maxLength = max; i.autocomplete = 'off'; i.spellcheck = false; i.setAttribute('aria-label', label); }
     this.room.placeholder = 'ví dụ: hoason'; this.room.autocapitalize = 'none';
@@ -33,8 +38,15 @@ export class DuelPanel {
       field('Mã phòng', this.room, pick(gate.join, 'btn', () => { const r = cleanRoom(this.room.value); if (r.length < 3) this.say('Mã phòng cần ít nhất 3 chữ hoặc số.', true); else void this.enter(r); })),
       ...(gate.stay ? [this.stay(gate.stay)] : []), this.note, el('p', 'privacy', gate.privacy), pick('Quay lại', 'btn', () => this.close()),
     );
+    if (fighter) { form.querySelector('.lead')?.after(this.sideBox); this.root.classList.add('arena'); }
     form.addEventListener('submit', (e) => { e.preventDefault(); this.buttons[1].click(); });
     this.root.append(form);
+  }
+  private readonly sideBox = el('div', 'flank');
+  /** Dựng lại mỗi lần mở, vì nhân vật chính có thể vừa đổi. */
+  private side(card: HTMLElement): void {
+    try { this.law = parseRule(localStorage.getItem(LAW)); } catch { /* trình duyệt chặn bộ nhớ */ }
+    this.sideBox.replaceChildren(card, el('h3', '', 'Thể lệ'), ruleChips(this.law, (r) => { this.law = r; try { localStorage.setItem(LAW, JSON.stringify(r)); } catch { /* không lưu được thì dùng cho lần này */ } }), el('p', 'tip', 'Người mở phòng chọn, ai vào sau theo thể lệ của phòng. Hòa ở đầu bảng thì đấu thêm hiệp Nhất Kiếm.'));
   }
   private stay(label: string): HTMLElement {
     const l = el('label', 'stay'), box = el('input'); box.type = 'checkbox'; box.checked = staying();
@@ -49,6 +61,7 @@ export class DuelPanel {
     const invited = cleanRoom(new URLSearchParams(location.search).get(this.gate.invite) ?? '');
     if (invited) this.room.value = invited;
     this.say(why, true);
+    if (this.fighter) this.side(this.fighter());
     this.root.classList.remove('hidden');
   }
   close(): void { if (!this.busy) this.root.classList.add('hidden'); }
@@ -63,7 +76,7 @@ export class DuelPanel {
     this.busy = true;
     for (const b of this.buttons) b.disabled = true;
     this.say(this.gate.wait);
-    const err = await this.go(room, name);
+    const err = await this.go(room, name, this.law);
     this.busy = false;
     for (const b of this.buttons) b.disabled = false;
     this.say(err ?? '', true);

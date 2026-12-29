@@ -212,7 +212,7 @@ export abstract class Actor {
     this.renderPos.lerpVectors(this.prev, this.pos, alpha);
     this.rig.root.position.copy(this.renderPos);
     this.rig.root.rotation.y = lerpAngle(this.prevYaw, this.yaw, alpha);
-    if (dt > 0) this.rig.interpolatePose(alpha);
+    if (dt > 0) this.rig.interpolatePose(alpha, dt, this.grounded ? this.ctx.collision.heightAt : null);
     this.rig.offsetCloth(this.renderPos.x - this.pos.x, this.renderPos.y - this.pos.y, this.renderPos.z - this.pos.z);
     this.trail.update(dt);
   }

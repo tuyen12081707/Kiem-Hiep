@@ -5,6 +5,7 @@ export type ArmsId = 'kiem' | 'trong' | 'song' | 'cung' | 'truong' | 'phi' | 'th
 export interface ArtText { name: string; desc: string }
 export interface ArmsDef {
   id: ArmsId; name: string; desc: string;
+  /** Mã nhân vật, khi binh khí đã kèm chiêu Q riêng của người đó (`core/heroArts.ts`). */ hero?: string;
   /** Cơ chế riêng, luôn có hiệu lực. */ trait: ArtText;
   /** Nhân lên thông số của liên hoàn gốc. */ damage: number; posture: number; speed: number; /** Bề rộng nhát chém cộng thêm. */ width: number; /** Cộng vào quãng lao tới. */ lunge: number;
   /** Khoảng hở chừa lại trước mặt mục tiêu khi lao tới. */ gap: number;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { wrapAngle } from '../core/math';
+import { CALL_RULES, callRoom, type Rule } from '../core/bout';
 import { TOUCH } from '../engine/device';
 import { parseAvatar } from '../entities/Avatar';
 import { folkStyle } from '../entities/rigStyles';
@@ -57,7 +58,7 @@ export class Town extends Mirror {
     if (k === undefined) return;
     const m = MATS[k], id = `ngoi${k}`, av = parseAvatar(parse(look)), foe = new RemoteFoe(this.ctx, id, q.name, folkStyle(folk) ?? av, () => {}, TOWN);
     foe.place(m.x, m.z, m.yaw);
-    foe.pos.y += 0.09; foe.prev.copy(foe.pos);
+    foe.pos.y += 0.055; foe.prev.copy(foe.pos);
     foe.rig.setVisible(true);
     foe.rig.playFor('meditate', 1.4, true, 0);
     foe.poseRig(1.4); foe.interpolate(1, 0.016);
@@ -130,8 +131,8 @@ export class Town extends Mirror {
     this.on.say(null, text);
     return null;
   }
-  invite(s: Soul, cave = false): void {
-    const room = `${cave ? 'bc' : 'h'}${Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('')}`;
+  invite(s: Soul, cave = false, law: Rule = CALL_RULES[0]): void {
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join(''), room = cave ? `bc${id}` : callRoom(id, law);
     this.asked.set(s.id, { room, at: performance.now() });
     this.link.call(s.id, { k: 'i', room });
   }

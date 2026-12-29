@@ -7,6 +7,8 @@ const NAMES: Record<string, string> = {
   Q: 'Kiếm khí', E: 'Lăng ba', R: 'Vạn kiếm', H: 'Ngự kiếm', Z: 'Tự động',
   W: 'Đẩy cần lên', S: 'Kéo cần lùi', A: 'Gạt cần ngang',
 };
+/** Nút Q E R trên màn cảm ứng ghi hai chữ đầu của tên chiêu thật, vì mỗi nhân vật một chiêu. */
+export function nameArts(names: Record<'Q' | 'E' | 'R', string>): void { for (const k of ['Q', 'E', 'R'] as const) { const [a, b = ''] = names[k].split(' '); NAMES[k] = `${a} ${b.toLowerCase()}`.trim(); } }
 export const keyName = (k: string): string => (TOUCH ? NAMES[k] ?? k : k);
 /** Cách ra biến chiêu, ví dụ "Lùi + Q" thành "Lùi + Kiếm khí". */
 export const inputName = (s: string): string => (TOUCH ? nameKeys(s) : s);

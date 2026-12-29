@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { artText, CHEAT, ENEMIES, type SlotArt, POWER, REALM, REALMS, SKILLS, TOWER } from '../core/balance';
+import { artText, CHEAT, ENEMIES, moveText, type SlotArt, POWER, REALM, REALMS, SKILLS, TOWER } from '../core/balance';
 import { EventBus } from '../core/EventBus';
 import { clamp, damp, wrapAngle } from '../core/math';
 import type { AreaId, EnemyKind, SkillId, UpgradeId } from '../core/types';
@@ -7,7 +7,7 @@ import { CombatSystem } from '../combat/CombatSystem';
 import { Projectiles } from '../combat/Projectiles';
 import { SkillSystem } from '../combat/SkillSystem';
 import { AudioSynth, type Sfx } from '../engine/AudioSynth';
-import { CameraRig } from '../engine/CameraRig';
+import { CameraRig, type Ride } from '../engine/CameraRig';
 import { GameEngine } from '../engine/GameEngine';
 import { PATHS, TALENTS, type TalentId } from '../core/build';
 import type { Setup } from '../ui/AvatarPanel';
@@ -66,6 +66,9 @@ import { Town, type Soul } from './Town';
 import { startFloor, TOWER_KINDS, towerOpen, boonOffer, BOONS, type BoonId } from '../core/tower';
 import { Tower } from './Tower';
 import { Duel, DUEL_AREA, duelProgress, type Bout } from './Duel';
+import { BOUT, RULE, ruleOfRoom, ruleText, type Phase, type Rule } from '../core/bout';
+import { HEROES } from '../core/heroes';
+import { fighterAvatar, readFighter } from '../entities/fighter';
 import { PK } from '../net/wire';
 
 /** Trình duyệt chặn bộ nhớ thì vẫn chơi được, chỉ là không lưu. */
@@ -148,10 +151,10 @@ export class Game implements GameContext {
       mapClose: () => this.closeMap(), walkTo: (x, z, t) => this.walkTo(x, z, t), travel: (id) => void this.toTitle().then(() => this.stage(id)),
       resume: () => this.resume(), toTitle: () => void this.toTitle(), respawn: () => void this.respawn(),
       closeCultivate: () => this.closeCultivate(), buy: (id) => this.buy(id), learn: (id) => this.learn(id), act: (a) => this.act(a), cave: (t, name) => this.openCave(t, name), visit: (who) => this.openHome(who), homeId: () => (this.ledger.on ? this.ledger.id : ''), caveAgain: () => { if (this.state === 'spoils') this.cave?.again(); }, home: () => (this.canGoHome ? () => void this.goHome('') : null), breakthrough: () => this.breakthrough(), talent: (id) => this.talent(id), pill: () => { if (this.player.buyPill()) { this.audio.play('upgrade'); this.ui.renderCultivate(this.player); this.save(); } },
-      touch: { press: (a) => this.input.active && this.input.press(a), setStick: (f, r, s) => this.input.setStick(f, r, s), setTouch: (h, on) => this.input.setTouch(h, on), addLook: (x, y) => this.input.addLook(x, y), zoomBy: (v) => this.input.zoomBy(v), ui: (a) => this.input.onUiAction(a) },
-      cheat: (code) => this.cheat(code), duel: (room, name) => this.openDuel(room, name), town: (room, name) => this.openTown(room, name),
+      touch: { press: (a) => this.input.active && this.input.press(a), setStick: (f, r, s) => this.input.setStick(f, r, s), setTouch: (h, on) => this.input.setTouch(h, on), addLook: (x, y) => this.input.addLook(x, y), glide: (x, y) => this.input.glide(x, y), zoomBy: (v) => this.input.zoomBy(v), ui: (a) => this.input.onUiAction(a) },
+      cheat: (code) => this.cheat(code), duel: (room, name, law) => this.openDuel(room, name, null, law), mainHero: () => (this.input.loadProgress() ?? newProgress()).avatar.hero, fighterPicked: () => this.fighterPicked(), town: (room, name) => this.openTown(room, name),
       people: {
-        say: async (t) => (this.town ? this.town.say(t) : null), invite: (s, cave) => this.town?.invite(s, cave), visit: (who) => void this.goHome(who), notice: (t, tone) => this.ui.notice(t, tone),
+        say: async (t) => (this.town ? this.town.say(t) : null), invite: (s, cave, law) => this.town?.invite(s, cave, law), visit: (who) => void this.goHome(who), notice: (t, tone) => this.ui.notice(t, tone),
         answer: (s, yes, room) => { this.town?.answer(s, yes, room); if (yes) void (forCave(room) ? this.toCave(room, false) : this.toArena(room)); },
         mark: (name) => { const n = npcNamed(name); return n && this.player ? markOf(this.player.hero(), n.id, this.player.clock()) : ''; },
         me: () => (this.ledger.on ? this.player.hero() : null), ask: async (who, k) => { const r = await this.ledger.social({ op: 'ask', k, who }); return typeof r === 'string' ? r : null; },
@@ -168,7 +171,7 @@ export class Game implements GameContext {
     for (const k of ['pointerdown', 'touchend'] as const) window.addEventListener(k, () => this.audio.unlock());
     UPRIGHT?.addEventListener('change', () => this.turned());
     // Có cuộc gọi hay chuyển ứng dụng thì tự tạm dừng
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'playing') this.leave(); if (!document.hidden && this.backstage.running) { this.backstage.stop(); this.audio.duck(false); void this.keepLit(); } if (this.duel || this.town || this.party) this.watchHidden(); if (document.hidden) this.cave?.yield(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'playing') this.leave(); if (!document.hidden && this.backstage.running) { this.backstage.stop(); this.spells.forms.clear(); this.audio.duck(false); void this.keepLit(); } if (this.duel || this.town || this.party) this.watchHidden(); if (document.hidden) this.cave?.yield(); });
     window.addEventListener('keydown', () => this.audio.unlock());
   }
   cave: Cave | null = null;
@@ -220,8 +223,10 @@ export class Game implements GameContext {
     this.clearArea(); // nhặt nốt Linh Thạch còn trên đất rồi mới lưu
     if (this.town) this.quitTown();
     if (this.cave) this.quitCave();
-    if (this.duel) { const d = this.duel; d.forfeit(); void d.stop(); this.ui.ranks(null); this.engine.steady = false; }
+    if (this.duel) { const d = this.duel; d.forfeit(); void d.stop(); this.ui.ranks(null); this.ui.dial.show(null); this.engine.steady = false; }
     this.save();
+    // Từ đây tới lúc hiện màn chính, sổ tu sĩ không được đọc nhầm người vừa lên võ đài thành nhân vật chính
+    if (this.duel) this.started = false;
     this.duel = null;
     this.tower = null;
     this.player.boons = [];
@@ -236,19 +241,20 @@ export class Game implements GameContext {
   }
   // ───────────── Tỷ thí qua mạng ─────────────
   /** Vào võ đài. Bản lưu chỉ được đọc, không ghi trong suốt trận. Trả về câu báo lỗi nếu không vào được. */
-  private async openDuel(room: string, name: string, bout: Bout | null = null): Promise<string | null> {
+  private async openDuel(room: string, name: string, bout: Bout | null = null, law: Rule = RULE): Promise<string | null> {
     if (this.state !== 'title') return null;
     this.state = 'loading';
     const p = duelProgress(this.input.loadProgress(), name);
+    p.avatar = fighterAvatar(p.avatar, readFighter());
     let duel: Duel;
     try {
       const { Link } = await import('../net/link'), link = await Link.join(room, name, JSON.stringify(p.avatar));
       await this.fadeOut('Võ Đài Hoa Sơn');
       this.progress = p;
       this.player.loadFrom(p); this.started = true;
-      duel = this.duel = new Duel(this, link, name, bout);
+      duel = this.duel = new Duel(this, link, name, bout, p.avatar, law);
     } catch (e) {
-      this.state = 'title';
+      this.state = 'title'; this.started = false;
       if (e instanceof Error && e.name === 'LinkError') return e.message;
       console.warn('Không vào được võ đài', e);
       return 'Không nối được máy chủ. Kiểm tra mạng rồi thử lại.';
@@ -265,6 +271,7 @@ export class Game implements GameContext {
     this.vfx.prepareGhosts(this.player.rig);
     duel.start();
     duel.onVerdict = (v) => this.boutEnded(duel, v);
+    duel.onPhase = (now, was) => this.boutPhase(duel, now, was);
     this.ui.objective(bout ? `Đấu trường: chờ ${bout.foe}` : link(room, duel.link.room));
     await this.engine.warmUp();
     if (this.duel !== duel) return null;
@@ -273,15 +280,54 @@ export class Game implements GameContext {
     this.ui.setFade(false);
     this.ui.areaBanner('Võ Đài Hoa Sơn', bout ? `Hạ đối thủ ${DUEL.goal} lần để thắng` : 'Lấy võ kết bạn');
     this.audio.setMode('combat');
+    this.input.requestLock();
+    duel.live = true;
     this.play();
     if (document.hidden) { this.pause(); this.watchHidden(); }
     return null;
+  }
+  /** Trận có giờ sang giai đoạn mới: báo cho người chơi, và mở hay đóng bảng kết quả. */
+  private boutPhase(duel: Duel, p: Phase, was: Phase): void {
+    const { ui, audio } = this, m = duel.meta;
+    if (this.duel !== duel) return;
+    this.dialT = 0;
+    if (p === 'over') {
+      const res = duel.final;
+      if (!res) return;
+      this.halt(); audio.duck(false); audio.play(res.win === duel.link.slot ? 'breakthrough' : 'gong', 0.8);
+      ui.bout.show({ res, me: duel.link.slot, home: this.backTo ? 'Về Tiên Thành' : 'Về màn hình chính', again: () => { duel.ready = true; }, swap: () => ui.fighter.open(), law: (r) => duel.setLaw(r), quit: () => void this.toTitle() });
+      return;
+    }
+    if (was === 'over') { ui.hideScreens(); this.input.requestLock(); this.play(); }
+    if (p === 'ready') { audio.play('gong', 0.4); if (m?.sd) ui.areaBanner('Nhất Kiếm Định Thắng Thua', duel.out ? 'Người dẫn đầu phân định, bạn đứng xem' : 'Hạ trước là thắng, kết giới co dần', true, true); }
+    else if (p === 'play' && m) { audio.play('gong', 0.9); ui.areaBanner('Khai Chiến', ruleText({ secs: m.s, goal: m.g }), true); }
+    else if (p === 'sudden') { audio.play('gong', 0.9); ui.areaBanner('Xuất Kiếm', duel.out ? '' : 'Một nhát định thắng thua', true); }
+    else if (p === 'settle') { audio.play('gong', 0.6); ui.areaBanner('Dừng Tay', 'Đang phân định', true); }
+  }
+  /** Vừa đăng ký nhân vật khác khi đang ở trên đài. */
+  private fighterPicked(): void {
+    const d = this.duel, a = fighterAvatar((this.input.loadProgress() ?? newProgress()).avatar, readFighter()), who = HEROES[a.hero].name;
+    if (!d) return;
+    if (d.bout) { this.ui.notice(`${who} sẽ ra sân từ trận sau`, 'info'); return; }
+    this.ui.notice(d.swap(a) ? `${who} lên đài!` : `${who} sẽ thay vào lần hồi sinh tới`, 'gold');
+  }
+  private dialT = 0;
+  private dialWas = '';
+  /** Đồng hồ trận đấu: đọc mười lần mỗi giây, chữ và tiếng chỉ đổi khi sang giây mới. */
+  private tickDial(dt: number, duel: Duel): void {
+    if ((this.dialT -= dt) > 0) return;
+    this.dialT = 0.1;
+    const d = duel.dial, key = d ? `${d.count}|${d.left}` : '';
+    this.ui.dial.show(d);
+    if (key !== this.dialWas && d) { if (d.count) this.audio.play('ui', 1.6); else if (d.hot && d.left === BOUT.hot) this.audio.play('gong', 0.35); else if (d.hot && d.left > 0 && d.left <= BOUT.tick) this.audio.play('ui', 1.4); }
+    this.dialWas = key;
+    if (duel.phase === 'over' && duel.meta) this.ui.bout.tick({ res: duel.final, rest: duel.rest, votes: duel.votes, keeper: duel.keeper, rule: { secs: duel.meta.s, goal: duel.meta.g }, ready: duel.ready });
   }
   /** Trận tính điểm xong hoặc mình bỏ dở: khai với máy chủ, rồi chờ đủ hai bên để biết điểm. */
   private boutEnded(duel: Duel, v: Verdict): void {
     const m = duel.bout?.m ?? '', foe = duel.bout?.foe ?? '', here = (): boolean => this.duel === duel && this.state === 'spoils';
     const WORDS: Record<Verdict, string> = { w: 'Thắng Trận', left: 'Đối Thủ Bỏ Đài', l: 'Bại Trận', d: 'Bất Phân Thắng Bại', broke: 'Bỏ Đài', none: 'Đối Thủ Không Tới' };
-    const show = (line: string, title = WORDS[v], won = v === 'w' || v === 'left'): void => { if (here()) this.ui.showSpoils({ won, title, line, loot: [], acts: [['Tìm trận khác', () => void this.toTitle().then(() => this.ui.rank.again())], ['Về màn hình chính', () => void this.toTitle().then(() => this.ui.rank.open('arena'))]] }); };
+    const show = (line: string, title = WORDS[v], won = v === 'w' || v === 'left'): void => { if (here()) this.ui.showSpoils({ won, title, line, loot: [], acts: [['Tìm trận khác', () => void this.toTitle().then(() => this.ui.rank.again())], ['Đổi nhân vật', () => this.ui.fighter.open(() => void this.toTitle().then(() => this.ui.rank.again()))], ['Về màn hình chính', () => void this.toTitle().then(() => this.ui.rank.open('arena'))]] }); };
     if (this.state !== 'loading' && v !== 'broke') { this.state = 'spoils'; this.engine.paused = false; this.input.active = false; this.ui.releaseTouch(); this.ui.hidePause(); this.input.clear(); this.input.releaseLock(); this.audio.play(v === 'w' || v === 'left' ? 'breakthrough' : 'gong', 0.8); show(v === 'none' ? 'Trận này không tính điểm.' : 'Đang chờ máy chủ chấm điểm…'); }
     void (async () => {
       for (let i = 0; i < 14; i++) {
@@ -391,6 +437,7 @@ export class Game implements GameContext {
     this.ui.areaBanner(a.name, a.subtitle);
     this.townCount();
     this.audio.setMode('explore');
+    this.input.requestLock();
     this.play();
     this.hint('town', TOUCH ? 'Lại gần ai đó rồi chạm vào tên để xem thẻ. Nút <b>Nói</b> để trò chuyện, nút Thiền để ngồi thiền.' : `Lại gần ai đó rồi nhấn ${K('F')} để xem thẻ. ${K('Enter')} để trò chuyện, ${K('T')} ngồi thiền, ${K('H')} ngự kiếm khi đã Kết Đan.`, 12);
     if (document.hidden) this.watchHidden();
@@ -666,7 +713,7 @@ export class Game implements GameContext {
     this.clearArea();
     this.state = 'title';
     this.backTo = back;
-    const err = await this.openDuel(room, name);
+    const err = await this.openDuel(room, name, null, ruleOfRoom(room));
     if (err) { this.backTo = ''; this.state = 'title'; const again = await this.openTown(back, name); if (again) void this.enterTitleWith(again); else this.ui.notice(err, 'warn'); }
   }
   private async enterTitleWith(why: string): Promise<void> { this.world.load('title'); await this.engine.warmUp(); this.enterTitle(); this.ui.openTown(why); }
@@ -996,7 +1043,7 @@ export class Game implements GameContext {
   setAuto(on: boolean): void {
     if (on && (this.duel || this.town)) { this.ui.notice(this.duel ? 'Tỷ thí phải tự tay đánh' : 'Trong thành không có gì để đánh', 'warn'); this.audio.play('deny'); return; }
     if (on === this.auto.on) return;
-    this.auto.toggle(on); this.ui.setAuto(on); this.ledger.calm = on; this.autoT = 0;
+    this.auto.toggle(on); this.ui.setAuto(on); this.ledger.calm = this.input.loose = on; this.autoT = 0;
     if (!on) { this.backstage.stop(); this.ui.countdown(null); }
     this.audio.play('ui', 0.7);
     if (this.state === 'playing') this.ui.notice(on ? `Tự động đánh: đang bật. ${TOUCH ? 'Chạm cần gạt' : 'Bấm phím chạy'} là bạn cầm lái` : 'Tự động đánh: đã tắt', 'info');
@@ -1036,7 +1083,7 @@ export class Game implements GameContext {
     this.input.releaseLock();
     this.audio.duck(true);
     this.save();
-    this.ui.showPause('pause', this.backTo ? 'Về Tiên Thành' : this.estate ? 'Rời động phủ' : this.town ? 'Rời Tiên Thành' : this.cave ? 'Rời bí cảnh' : undefined);
+    this.ui.showPause('pause', this.backTo ? 'Về Tiên Thành' : this.estate ? 'Rời động phủ' : this.town ? 'Rời Tiên Thành' : this.cave ? 'Rời bí cảnh' : undefined, !!this.duel);
   }
   /** Điện thoại đổi chiều: cầm dọc thì tạm dừng, xoay ngang lại thì chơi tiếp luôn. */
   private turned(): void {
@@ -1264,7 +1311,8 @@ export class Game implements GameContext {
     const p = this.player;
     return structuredClone({ ...this.progress, ...p.hero() });
   }
-  private save(): void { if (this.state !== 'title' && !this.duel) { this.progress = this.snapshot(); this.input.saveProgress(this.progress); this.ledger.keep(); } }
+  /** Chỉ ghi khi người đang điều khiển đúng là nhân vật chính: lúc vào và rời võ đài có quãng chưa có hoặc vừa hết trận mà thân vẫn là người xuất chiến. */
+  private save(): void { if (this.started && this.state !== 'title' && !this.duel) { this.progress = this.snapshot(); this.input.saveProgress(this.progress); this.ledger.keep(); } }
   private updatePortal(): void {
     const a = this.world.area, open = a.encounters.every((e) => this.progress.cleared.includes(e.id));
     if (a.portal) a.portal.active = open;
@@ -1274,7 +1322,7 @@ export class Game implements GameContext {
   /** Lăn chuột hoặc chụm ngón: kéo camera gần hay xa, nhớ cho lần sau. */
   private zoom(by: number): void {
     if (!by) return;
-    this.cam.reach = this.settings.reach = clamp(this.cam.reach + by, REACH[0], REACH[1]);
+    this.cam.reach = this.settings.reach = clamp(this.cam.reach + by, REACH[0], REACH[1]); this.ui.setReach(this.cam.reach);
     this.input.saveSettings(this.settings);
   }
   private applySettings(s: Settings): void {
@@ -1282,6 +1330,7 @@ export class Game implements GameContext {
     this.settings = s;
     this.input.sensitivity = s.sensitivity;
     this.cam.reach = s.reach;
+    this.cam.follow = s.follow ?? 1; this.input.flip = s.flip === true;
     this.audio.setVolumes(s);
     if (changed) this.engine.setQuality(s.quality);
     this.input.saveSettings(s);
@@ -1348,7 +1397,7 @@ export class Game implements GameContext {
   private onEngaged(e: Encounter): void {
     if (e.boss) { this.audio.play('gong'); const b = this.encounters.boss; if (b) { this.ui.areaBanner(b.def.name, b.def.title ?? '', true); this.ui.objective(`Đánh bại ${b.def.name}`); this.lockTarget = b; } this.save(); }
     if (e.id === 'bamboo:0') this.hint('guard', `Giữ ${K('Chuột phải')} để đỡ. Nhấn đúng lúc kiếm chạm để <b>gạt</b> và làm địch vỡ thế.<br>${K('Tab')} khóa mục tiêu.`, 14);
-    if (e.id === 'bamboo:2' || e.id === 'temple:0') this.hint('moves', `Kết hợp hướng để ra biến chiêu: ${K('S')} ${K('Q')} lộn ngược phóng kiếm khí, ${K('W')} ${K('Q')} đâm phá thế, ${K('A')} ${K('Q')} xoay kiếm.<br>Nhấn ${K('Space')} giữa lúc chém để bay lên, rồi ${K('Chuột trái')} cắm kiếm xuống. Xem đủ ở bảng Tạm Dừng.`, 16);
+    if (e.id === 'bamboo:2' || e.id === 'temple:0') this.hint('moves', `Kết hợp hướng để ra biến chiêu: ${K('S')} ${K('Q')} ${moveText(this.player.arms, 'waveBack').name}, ${K('W')} ${K('Q')} ${moveText(this.player.arms, 'waveFwd').name}, ${K('A')} ${K('Q')} ${moveText(this.player.arms, 'waveSide').name}.<br>Nhấn ${K('Space')} giữa lúc đánh để bay lên, rồi ${K('Chuột trái')} đánh bổ xuống. Xem đủ ở bảng Tạm Dừng.`, 16);
     if (e.id === 'bamboo:1') this.hint('element', `Mỗi kẻ địch mang một hệ, ghi cạnh thanh máu. Nhấn ${K('G')} để đổi sang hệ khắc nó, sát thương tăng một nửa. Nút sáng lên là đang chưa khắc.<br>Kim khắc Mộc, Mộc khắc Thổ, Thổ khắc Thủy, Thủy khắc Hỏa, Hỏa khắc Kim.`, 16);
   }
   private onCleared(e: Encounter): void {
@@ -1388,16 +1437,20 @@ export class Game implements GameContext {
     this.lockTarget = c[0] ?? null;
   }
   private updateLock(): void {
-    if (this.input.consume('auto')) this.setAuto(!this.auto.on);
+    // Tắt treo máy bằng phím thì cầm lại chuột luôn, nếu không camera đứng im cho tới khi nhấp
+    if (this.input.consume('auto')) { const off = this.auto.on; this.setAuto(!off); if (off && !TOUCH) this.input.requestLock(); }
     if (this.input.consume('lock')) {
       if (this.lockTarget) { this.lockTarget = null; this.freeLook = true; }
       else {
         this.lockTarget = this.lockCandidates()[0] ?? null;
-        if (!this.lockTarget) this.cam.yaw = this.player.yaw;
+        if (!this.lockTarget) this.cam.behind(this.player.yaw); else this.cam.resume();
       }
       this.audio.play('ui', 0.6);
     }
+    if (this.input.consume('behind') && !this.lockTarget) this.cam.behind(this.player.yaw);
     if (this.input.consume('targetNext') && this.lockTarget) {
+      // Cú vẩy đổi mục tiêu cũng là một cú vuốt: bỏ phần quán tính của nó
+      this.input.stopLook(); this.cam.resume();
       const c = this.lockCandidates().filter((e) => e !== this.lockTarget);
       if (c.length) this.lockTarget = c.sort((a, b) => wrapAngle(this.player.yawTo(a.pos) - this.cam.yaw) - wrapAngle(this.player.yawTo(b.pos) - this.cam.yaw))[0];
     }
@@ -1436,6 +1489,7 @@ export class Game implements GameContext {
     this.player.update(dt);
     for (const e of [...this.enemies]) e.update(dt * this.skills.arts.slowOf(e));
     this.separate();
+    this.duel?.hold();
     this.player.poseRig(dt);
     for (const e of this.enemies) e.poseRig(dt * this.skills.arts.slowOf(e));
     this.combat.update();
@@ -1537,12 +1591,13 @@ export class Game implements GameContext {
       this.showFolk(dt);
       this.projectiles.interpolate(alpha);
       this.stones.render(this.engine.simTime);
-      if (this.state === 'playing') { const l = this.input.takeLook(); this.cam.look(l.x, l.y); this.zoom(this.input.takeZoom()); if (TOUCH && !this.lockTarget) this.cam.yaw -= this.input.direction().r * dt * 0.9; this.progress.playTime += dt; this.input.tickAutosave(dt); }
-      const t = this.lockTarget;
-      if (t) { this.camLock.pos.copy(t.renderPos); this.camLock.height = t.height; }
+      if (this.state === 'playing') { const l = this.input.takeLook(dt); this.cam.look(l.x, l.y); this.zoom(this.input.takeZoom()); this.progress.playTime += dt; this.input.tickAutosave(dt); }
+      // Treo máy mà không khóa ai thì camera nhìn theo địch đang bị đánh
+      const t = this.lockTarget, f = this.auto.foe, eye = t ?? (this.state === 'playing' && f?.alive && this.enemies.includes(f) ? f : null);
+      if (eye) { this.camLock.pos.copy(eye.renderPos); this.camLock.height = eye.height; }
       this.cam.distance = damp(this.cam.distance, this.state === 'ending' ? 3.6 : this.boss ? 9.4 : 8.6, 2, wdt);
       if (this.state === 'ending' || this.state === 'victory') this.cam.yaw += dt * 0.16;
-      if (!paused) this.cam.update(dt, this.player.focus, t ? this.camLock : null, this.collision);
+      if (!paused) this.cam.update(dt, this.player.focus, eye ? this.camLock : null, this.collision, this.ride());
       const seen = this.town ? this.ui.town.viewing : null;
       if (this.town && this.player.rig.root.visible === !!seen) this.player.rig.setVisible(!seen);
       if (seen) this.portrait(seen);
@@ -1554,13 +1609,21 @@ export class Game implements GameContext {
       this.ui.update(wdt, this.player, this.skills, this.enemies, t, this.boss, cam);
       if (this.town) { this.town.flush(dt); this.ui.town.update(this.town, cam, p); }
       if (this.cave) { this.cave.flush(dt); this.showParty(dt); if ((this.cave.def.raid || this.cave.def.war) && this.cave.phase === 'play' && (this.raidT += dt) > RAID.beat) { this.raidT = 0; if (this.cave.points > 0) void (this.cave.def.war ? this.tellWar(this.cave) : this.tellRaid(this.cave)); } }
-      if (this.duel) { this.duel.flush(dt); if ((this.rankT -= dt) <= 0) { this.rankT = 0.4; this.ui.ranks(this.duel.ranks()); if (this.duel.bout && !this.duel.verdict && this.duel.foes.size) this.ui.objective(`Đấu trường: hạ ${DUEL.goal} lần, còn ${clock(DUEL.limit - this.duel.clock)}`); } }
+      if (this.duel) { this.duel.flush(dt); this.tickDial(dt, this.duel); if ((this.rankT -= dt) <= 0) { this.rankT = 0.4; this.ui.ranks(this.duel.ranks()); if (this.duel.bout && !this.duel.verdict && this.duel.foes.size) this.ui.objective(`Đấu trường: hạ ${DUEL.goal} lần, còn ${clock(DUEL.limit - this.duel.clock)}`); } }
       this.updateMusic();
       // Thiên Yêu vừa hiện trong lúc đang chơi thì báo một tiếng
       if ((this.bellT -= dt) <= 0) { this.bellT = 5; const open = raidOpen(this.ledger.now()); if (open && this.raidWas === false && this.ledger.on && !this.duel && !this.cave) this.ui.notice('Thiên Yêu vừa giáng thế! Vào Tranh Hạng ở màn hình chính để săn.', 'gold'); this.raidWas = open; }
       this.tickTimer(dt); this.trackMap();
     }
     this.world.sky.mesh.position.copy(cam.position);
+  }
+  /** Hướng người chơi đang tự chạy, để camera về sau lưng. Đang ra đòn hoặc tay lái tự động đang cầm thì không. */
+  private ride(): Ride | null {
+    const p = this.player, { f, r } = this.input.hands;
+    if (this.state !== 'playing' || !p.alive || p.attack || !(f || r)) return null;
+    let foe: Enemy | null = null, d = 12;
+    for (const e of this.enemies) { const k = p.distTo(e.pos); if (e.alive && e.alerted && k < d) { d = k; foe = e; } }
+    return { f, r, foe: foe?.pos ?? null };
   }
   /** Máy quay đứng trước mặt người đang xem thẻ, để nhân vật nằm nửa trái và thẻ ở nửa phải. */
   private portrait(s: Soul): void {

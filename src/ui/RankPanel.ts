@@ -25,6 +25,7 @@ export class RankPanel {
   private seek = 0;
   private seeking = false;
   private readonly note = el('p', 'note');
+  /** Thẻ Xuất chiến, UIManager gắn vào. */ fighter: (() => HTMLElement) | null = null;
   constructor() { this.note.setAttribute('role', 'status'); }
   use(port: RankPort): void { this.port = port; }
   get ready(): boolean { return this.port !== null; }
@@ -103,7 +104,7 @@ export class RankPanel {
     if (next) left.append(this.bar((r.elo - g.at) / (next.at - g.at)), el('p', 'lead dim', `Còn ${next.at - r.elo} điểm nữa lên ${next.name}.`));
     left.append(el('p', 'lead', r.games ? `Mùa này ${r.games} trận, thắng ${r.win}. Cao nhất ${r.peak} điểm.` : 'Bạn chưa đấu trận nào trong mùa này.'));
     const go = this.seeking ? this.btn('Thôi tìm', () => { this.stop(); this.tell(''); this.draw(); }, 'btn') : this.btn('Tìm đối thủ', () => void this.find(), 'btn go');
-    go.disabled = low; left.append(go);
+    go.disabled = low; left.append(...(this.fighter ? [this.fighter()] : []), go);
     left.append(el('p', 'twist', low ? `Cần cảnh giới ${REALMS[DUEL.realm].name} mới vào đấu trường.` : `Hạ đối thủ ${DUEL.goal} lần trước thì thắng, hết ${DUEL.limit / 60} phút thì so số lần hạ. Bỏ giữa chừng tính là thua.`), el('p', 'lead dim', `Lên đài ai cũng cùng cảnh giới và tầng tu luyện, hơn nhau ở tay kiếm. Hôm nay còn ${Math.max(0, DUEL.paid - r.paid)} trận có Linh Thạch.`));
     right.append(el('h3', '', 'Cao thủ mùa này'), this.rows(d.boards.elo, 'điểm', 'Chưa ai lên đài. Trận đầu tiên có thể là của bạn.'));
     body.classList.add('two'); body.append(left, right);

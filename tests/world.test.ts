@@ -11,6 +11,7 @@ import { CAVE_LOOKS } from '../src/world/caveLooks';
 import { CollisionWorld } from '../src/world/Collision';
 import { minimumCostAllSkills } from './logic.test';
 import { CHAPTERS } from '../src/core/quests';
+import { BOUT } from '../src/core/bout';
 
 const AREAS: Area[] = [buildBambooForest(), buildAncientTemple(), buildHuaShan(), buildTown(), buildHome()];
 /** Mười màn sau Hoa Sơn, mỗi màn mang theo trận của mình. */
@@ -18,7 +19,8 @@ const WILD = STORY_IDS.map((id): Area => { const a = buildWild(CAVE_LOOKS[id]); 
 const SITED: Partial<Record<SiteId, Area>> = {};
 const deepest = (c: CollisionWorld, x: number, z: number, r: number): number => Math.max(c.boundaryDistance(x, z) + r, ...c.colliders.map((k) => CollisionWorld.penetration(k, x, z, r)));
 
-describe.each([...AREAS.map((a) => [a.id, a] as const), ...WILD.map((a) => [a.name, a] as const)])('khu vực %s', (_id, a) => {
+const PLOTS: (SiteId | undefined)[] = ['truc', 'tu', 'hoa', 'thanh', undefined, ...STORY_IDS.map((id) => CAVES[id].site)];
+describe.each([...AREAS.map((a) => [a.id, a] as const), ...WILD.map((a) => [a.name, a] as const)].map(([n, a], i) => [n, a, PLOTS[i]] as const))('khu vực %s', (_id, a, plot) => {
   const c = a.collision;
   it('hình học không chứa NaN', () => {
     a.group.traverse((o) => {
@@ -48,6 +50,20 @@ describe.each([...AREAS.map((a) => [a.id, a] as const), ...WILD.map((a) => [a.na
       }
     }
     expect(worst).toBeLessThan(0.05);
+  }, 30000);
+  it('cao độ liền mạch dọc mọi lối đi và mặt cầu, đúng mặt bằng', () => {
+    if (!plot) return;
+    const { main, sides } = SITES[plot];
+    for (const [p, q] of [main, ...sides.map((s) => [main[s.from], ...s.nodes])].flatMap((l) => l.slice(1).map((b, i) => [l[i], b] as const))) {
+      const l = Math.hypot(q.x - p.x, q.z - p.z), lo = Math.min(p.y, q.y) - (q.span ? 0.95 : 0.12), hi = Math.max(p.y, q.y) + (q.span ? 2.6 : 0.12);
+      for (const off of [-1.2, 0, 1.2]) for (let o = 0, last = NaN; o <= l; o += 0.05) {
+        const h = c.heightAt(p.x + ((q.x - p.x) * o - (q.z - p.z) * off) / l, p.z + ((q.z - p.z) * o + (q.x - p.x) * off) / l), at = `${p.x},${p.z} → ${q.x},${q.z} quãng ${o.toFixed(2)} lệch ${off}`;
+        if (Math.abs(h - last) > 0.08) throw new Error(`nấc ${(h - last).toFixed(3)} ở ${at}`);
+        // Sát nút thì mép đường đã sang thang của đoạn bên cạnh, nên chỉ xét cao độ ở khoảng giữa
+        if (o > 2 && o < l - 2 && (h < lo || h > hi)) throw new Error(`cao ${h.toFixed(2)} ngoài ${lo}..${hi} ở ${at}`);
+        last = h;
+      }
+    }
   });
   it('đi bộ được từ điểm xuất hiện tới mọi trận và cổng', () => {
     const cell = 0.4, seen = new Map<string, [number, number]>(), q: [number, number][] = [[0, 0]];
@@ -66,6 +82,8 @@ describe.each([...AREAS.map((a) => [a.id, a] as const), ...WILD.map((a) => [a.na
     for (const e of a.encounters) expect(near(e.x, e.z, 1.5), e.id).toBe(true);
     if (a.portal) expect(near(a.portal.x, a.portal.z, 2.7)).toBe(true);
     if (a.shrine) expect(near(a.shrine.x, a.shrine.z, 2.4)).toBe(true);
+    // Giữa bãi ốc đảo là hồ nước nên chỉ cần tới được mép
+    if (plot) for (const q of SITES[plot].sides) { const n = q.nodes[q.nodes.length - 1]; expect(near(n.x, n.z, 4), `nhánh ${n.x},${n.z}`).toBe(true); }
   });
 });
 describe('kinh tế', () => {
@@ -102,5 +120,26 @@ describe('mặt bằng các màn', () => {
         for (let u = 0; u <= 1; u += 0.1) for (let v = 0; v <= 1; v += 0.1) { const r = a.r + (b.r - a.r) * u + c.r + (d.r - c.r) * v, l = Math.hypot(a.x + (b.x - a.x) * u - c.x - (d.x - c.x) * v, a.z + (b.z - a.z) * u - c.z - (d.z - c.z) * v); if (l < r) expect(Math.abs(a.y + (b.y - a.y) * u - c.y - (d.y - c.y) * v), `${id} (${a.x},${a.z}) chạm (${c.x},${c.z})`).toBeLessThan(1.5); }
       }
     }
+  });
+});
+describe('vòng chắn võ đài', () => {
+  const c = AREAS[2].collision, at = SITES.hoa.main[SITES.hoa.main.length - 1], R = 0.42;
+  it('mặt sân trong vòng bằng phẳng, không có chỗ sụp', () => { for (let r = 0; r <= BOUT.ring - R; r += 0.2) for (let i = 0; i < 360; i++) { const a = (i / 180) * Math.PI, y = c.heightAt(at.x + Math.sin(a) * r, at.z + Math.cos(a) * r); expect(Math.abs(y), `cách tâm ${r}, góc ${i}`).toBeLessThan(0.25); } });
+  it('đi, lướt, đẩy lùi, đáp xuống chỗ nào cũng không ra khỏi vòng', () => {
+    const rng = makeRng(11);
+    c.ring = { x: at.x, z: at.z, r: BOUT.ring };
+    let out = -Infinity;
+    const far = (p: { x: number; z: number }): number => Math.hypot(p.x - at.x, p.z - at.z) + R - BOUT.ring;
+    for (let run = 0; run < 20; run++) {
+      const p = { x: at.x, y: 0, z: at.z };
+      for (let i = 0; i < 400; i++) { const a = rng() * 6.28, d = rng() < 0.15 ? 8 : 0.3; c.move(p, Math.sin(a) * d, Math.cos(a) * d - (i % 3 ? 0.2 : 0), R); out = Math.max(out, far(p)); }
+      const q = { x: at.x + (rng() - 0.5) * 60, y: 0, z: at.z + (rng() - 0.5) * 60 };
+      c.resolve(q, R); out = Math.max(out, far(q));
+    }
+    expect(out).toBeLessThan(0.05);
+    // Co vòng lúc đang đứng yên sát mép: bị đẩy vào theo
+    const p = { x: at.x + 17, y: 0, z: at.z };
+    c.ring.r = BOUT.ringEnd; c.resolve(p, R); expect(far(p) + BOUT.ring - BOUT.ringEnd).toBeLessThan(0.05);
+    c.ring = null; expect(c.boundaryDistance(at.x, at.z - 25)).toBeLessThan(0);
   });
 });

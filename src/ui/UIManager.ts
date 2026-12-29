@@ -1,5 +1,5 @@
-import { ARMS, type ArmsDef } from '../core/arms';
-import { HEROES } from '../core/heroes';
+import type { ArmsDef } from '../core/arms';
+import { armsOf } from '../core/heroArts';
 import '@fontsource/protest-revolution/latin-400.css';
 import '@fontsource/protest-revolution/latin-ext-400.css';
 import '@fontsource/protest-revolution/vietnamese-400.css';
@@ -37,14 +37,17 @@ import { ODD_ROOTS, PATHS, rootName, TALENTS, talentOffer, TRIAL, trialRate, typ
 import { startFloor, towerOpen } from '../core/tower';
 import type { Rank } from '../game/Duel';
 import { pkReady } from '../net/link';
-import { DuelPanel, TOWN_GATE, renderRanks } from './DuelPanel';
+import { DUEL_GATE, DuelPanel, TOWN_GATE, renderRanks } from './DuelPanel';
+import { BoutClock, BoutPanel } from './BoutPanel';
+import { FighterPanel } from './FighterPanel';
+import type { Rule } from '../core/bout';
 import { TownUI, type TownCallbacks } from './TownUI';
 import { AvatarPanel, type AvatarCallbacks } from './AvatarPanel';
 import type { Actor } from '../entities/Actor';
 import type { Enemy } from '../entities/EnemyFactory';
 import type { Player } from '../entities/Player';
 import type { GameEvents } from '../game/context';
-import { goFullscreen, inputName, keyName, TOUCH } from '../engine/device';
+import { goFullscreen, inputName, keyName, nameArts, TOUCH } from '../engine/device';
 import type { Action } from '../engine/InputManager';
 import { RankPanel } from './RankPanel';
 import { MarketPanel } from './MarketPanel';
@@ -53,7 +56,7 @@ import { TouchPad, type TouchPort } from './TouchPad';
 import { BRUSH, ICON_DEFS, TOUCH_ICONS, RELIC_ICONS, iconFor, slotClass, type IconId, STONE_ICON } from './icons';
 
 export interface UICallbacks {
-  touch: TouchPort; cheat(code: string): { ok: boolean; text: string }; duel(room: string, name: string): Promise<string | null>; town(room: string, name: string): Promise<string | null>; people: TownCallbacks;
+  touch: TouchPort; cheat(code: string): { ok: boolean; text: string }; duel(room: string, name: string, law: Rule): Promise<string | null>; /** Nhân vật chính trong bản lưu. */ mainHero(): number; fighterPicked(): void; town(room: string, name: string): Promise<string | null>; people: TownCallbacks;
   mapClose(): void; walkTo(x: number, z: number, label: string): void; travel(id: StageId): void;
   start(): void; editAvatar(): void; avatar: AvatarCallbacks; resume(): void; continueGame(): void; /** Nhận việc hoặc báo việc, trả lý do nếu không được. */ errand(a: Act): string | null; talk(on: boolean): void; elderCard(n: Npc): (() => void) | null; /** Đi một màn của Thiên Hạ Đồ. */ stage(id: StageId): void; toTitle(): void; respawn(): void; closeCultivate(): void; newJourney(): void; tower(): void;
   buy(id: UpgradeId): void; learn(id: SkillId): void; visit(who: string): Promise<string | null>; homeId(): string; cave(t: CaveTrip, name: string): Promise<string | null>; caveAgain(): void; /** Ghi một việc vào sổ tu sĩ. */ act(a: Act): void; home(): (() => void) | null; breakthrough(): void; talent(id: TalentId): void; pill(): void; settings(s: Settings): void; click(): void;
@@ -69,11 +72,11 @@ const time = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s
 const TAGS: Partial<Record<SkillId, string>> = { talisman: 'Linh phù', thunder: 'Dẫn lôi', array: 'Kiếm trận', dharma: 'Pháp tướng', palm: 'Đại chưởng', domain: 'Kiếm vực', rain: 'Kiếm vũ', crane: 'Tiên hạc', claw: 'Huyết trảo', souls: 'Hồn phiên', shadowcut: 'Vô ảnh', severance: 'Đoạn thủy', swordtomb: 'Kiếm trủng', starfall: 'Thiên hà', bloodblade: 'Ẩm huyết', tigerfist: 'Bá quyền', quake: 'Địa liệt', goldbell: 'Kim chung', elephant: 'Long tượng', bloodburst: 'Huyết bạo', firelotus: 'Hỏa liên', icelance: 'Băng thứ', stormcage: 'Lôi ngục', fiveseal: 'Phong ấn', hellfire: 'Minh hỏa', foxswarm: 'Linh hồ', revival: 'Hồi xuân', azuredragon: 'Thanh long', phoenix: 'Phượng', corpsebomb: 'Thi khôi', skywheel: 'Thiên luân', flashcut: 'Nhất thiểm', swordtide: 'Kiếm triều', lionroar: 'Sư hống', skyfall: 'Thiên trụy', fistrain: 'Loạn quyền', chainbolt: 'Lôi xà', tornado: 'Phong quyển', meteors: 'Lưu hỏa', thornbind: 'Thanh đằng', moonwell: 'Nguyệt hoa', beasttide: 'Thú triều' };
 const KEYS: [string, string][] = [
   ['W A S D', 'Di chuyển (giữ Shift để chạy nhanh)'], ['Chuột trái', 'Đánh liên hoàn, và Phá Thế khi địch gãy thế. Người cầm cung giữ nút để giương cung'], ['Chuột phải / V', 'Giữ để đỡ, nhấn đúng nhịp để gạt'], ['Shift', 'Né tránh'], ['Space', 'Khinh công, nhấn hai lần để nhảy tiếp. Nhảy hoặc né cắt được động tác chém đang dở'],
-  ['Q / E / R', 'Ba tuyệt kỹ của binh khí đang cầm, mỗi binh khí một bộ khác nhau'], ['Tab / Chuột giữa', 'Khóa mục tiêu'], ['`', 'Đổi mục tiêu đang khóa'], ['Lăn chuột', 'Kéo camera gần, xa'], ['M', 'Bản đồ: xem khu đang đứng, bấm một chỗ để tự chạy tới'], ['1 2 3 4', 'Bốn ô chiêu. Chiêu nào vào ô nào do bạn đặt ở bảng tu luyện (C), mục Tu Luyện'], ['G', 'Đổi hệ kiếm ý. Đang đánh thì nhảy thẳng tới hệ khắc kẻ địch'], ['5', 'Uống linh tửu hồi máu'], ['6 7', 'Hai pháp bảo đang mang'], ['Z', '<b>Tự động</b> đánh, đi đường và lặp lại phó bản. Bấm phím chạy là cầm lái lại'], ['H', `<b>${SKILLS.fly.name}</b> ${SKILLS.fly.desc}`], ['T', 'Thiền: bay lơ lửng, hồi máu và nội lực. Di chuyển hoặc ra chiêu để dừng'], ['F', 'Tương tác'], ['C', 'Tu luyện'], ['K', 'Nhập mật lệnh'], ['Esc / P', 'Tạm dừng'],
+  ['Q / E / R', 'Ba tuyệt kỹ của binh khí đang cầm, mỗi binh khí một bộ khác nhau'], ['Tab / Chuột giữa', 'Khóa mục tiêu. Quanh đây không có ai thì camera về sau lưng'], ['`', 'Đổi mục tiêu đang khóa'], ['Lăn chuột', 'Kéo camera gần, xa'], ['M', 'Bản đồ: xem khu đang đứng, bấm một chỗ để tự chạy tới'], ['1 2 3 4', 'Bốn ô chiêu. Chiêu nào vào ô nào do bạn đặt ở bảng tu luyện (C), mục Tu Luyện'], ['G', 'Đổi hệ kiếm ý. Đang đánh thì nhảy thẳng tới hệ khắc kẻ địch'], ['5', 'Uống linh tửu hồi máu'], ['6 7', 'Hai pháp bảo đang mang'], ['Z', '<b>Tự động</b> đánh, đi đường và lặp lại phó bản. Bấm phím chạy là cầm lái lại'], ['H', `<b>${SKILLS.fly.name}</b> ${SKILLS.fly.desc}`], ['T', 'Thiền: bay lơ lửng, hồi máu và nội lực. Di chuyển hoặc ra chiêu để dừng'], ['F', 'Tương tác'], ['C', 'Tu luyện'], ['K', 'Nhập mật lệnh'], ['Esc / P', 'Tạm dừng'],
 ];
 
 const TOUCH_KEYS: [string, string][] = [
-  ['Nửa trái', 'Chạm rồi kéo để chạy, kéo ra ngoài vòng để chạy nhanh'], ['Nửa phải', 'Vuốt để xoay camera, kéo từ nút chiêu cũng xoay được'], ['Chém', 'Giữ để đánh liên hoàn, và Phá Thế khi địch gãy thế. Người cầm cung thì giữ là giương cung'], ['Đỡ', 'Giữ để đỡ, chạm đúng nhịp để gạt'], ['Né', 'Né theo hướng cần gạt'], ['Nhảy', 'Khinh công, chạm hai lần để nhảy tiếp'],
+  ['Nửa trái', 'Chạm rồi kéo để chạy, kéo ra ngoài vòng để chạy nhanh'], ['Nửa phải', 'Vuốt để xoay camera, kéo từ nút chiêu cũng xoay được. Chạm hai lần vào chỗ trống thì camera về sau lưng'], ['Chém', 'Giữ để đánh liên hoàn, và Phá Thế khi địch gãy thế. Người cầm cung thì giữ là giương cung'], ['Đỡ', 'Giữ để đỡ, chạm đúng nhịp để gạt'], ['Né', 'Né theo hướng cần gạt'], ['Nhảy', 'Khinh công, chạm hai lần để nhảy tiếp'],
   ['Bản đồ', 'Xem khu đang đứng, chạm một chỗ để tự chạy tới'], ['Khóa', 'Khóa hoặc bỏ khóa mục tiêu, vào trận sẽ tự khóa. Vẩy ngang thật nhanh ở nửa phải để đổi mục tiêu'], ['Hệ', 'Đổi hệ kiếm ý. Đang đánh thì nhảy thẳng tới hệ khắc kẻ địch, nút sáng lên là nên bấm'], ['Tự động', 'Tự đánh, tự đi đường và lặp lại phó bản. Đẩy cần gạt là cầm lái lại'], ['Thiền', 'Bay lơ lửng, hồi máu và nội lực'], ['Ngự kiếm', 'Khi bay: giữ Nhảy để lên cao, giữ Đỡ để hạ thấp'],
   ['Bốn ô chiêu', 'Hàng nút phía trên. Chiêu nào vào ô nào do bạn đặt ở bảng tu luyện'],
 ];
@@ -92,7 +95,10 @@ export class UIManager {
   private readonly hud = h('div', 'hud hidden');
   private readonly cult = h('section', 'screen veil hidden');
   private readonly pause = h('section', 'screen veil hidden');
-  private readonly duel = new DuelPanel((room, name) => this.cb.duel(room, name));
+  readonly fighter = new FighterPanel(() => this.cb.mainHero(), () => this.cb.fighterPicked());
+  readonly bout = new BoutPanel();
+  readonly dial = new BoutClock();
+  private readonly duel = new DuelPanel((room, name, law) => this.cb.duel(room, name, law), DUEL_GATE, () => this.fighter.card());
   private readonly gate = new DuelPanel((room, name) => this.cb.town(room, name), TOWN_GATE);
   readonly town: TownUI;
   private readonly rankBox = h('ol', 'ranks hidden');
@@ -131,8 +137,9 @@ export class UIManager {
     this.buildPause();
     this.buildCheat();
     root.insertAdjacentHTML('beforeend', ICON_DEFS);
-    root.append(this.hud, this.title, this.avatar.root, this.cult, this.pause, this.cheatBox, this.duel.root, this.gate.root, this.cavern.root, this.atlas.root, this.map.root, this.estate.root, this.social.root, this.rank.root, this.market.root, this.town.root, this.folk.root, this.dead, this.win, this.fade);
-    this.hud.append(this.rankBox, this.partyBox, this.mateLayer, this.folkLayer, this.town.hud);
+    root.append(this.hud, this.title, this.avatar.root, this.cult, this.pause, this.cheatBox, this.duel.root, this.gate.root, this.cavern.root, this.atlas.root, this.map.root, this.estate.root, this.social.root, this.rank.root, this.market.root, this.town.root, this.folk.root, this.dead, this.win, this.bout.root, this.fighter.root, this.fade);
+    this.rank.fighter = () => this.fighter.card();
+    this.hud.append(this.dial.root, this.rankBox, this.dial.count, this.partyBox, this.mateLayer, this.folkLayer, this.town.hud);
     this.folkLayer.append(this.folk.tag);
     if (TOUCH) {
       const turn = h('section', 'screen turn', '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="21" y="8" width="22" height="40" rx="4"/><path d="M50 40a22 22 0 0 1-22 16m0 0 5-5m-5 5 5 4"/></svg><h2>Xoay ngang điện thoại</h2><p>Game chơi ở màn hình ngang. Nếu xoay mà không đổi, hãy tắt khóa xoay màn hình.</p>');
@@ -145,7 +152,7 @@ export class UIManager {
   }
 
   // ───────────── Màn hình ─────────────
-  hideScreens(): void { this.map.hide(); for (const s of [this.title, this.cult, this.pause, this.cheatBox, this.dead, this.win]) s.classList.add('hidden'); this.avatar.close(); this.duel.hide(); this.gate.hide(); this.cavern.hide(); this.estate.hide(); this.social.hide(); this.rank.hide(); this.market.hide(); this.atlas.hide(); this.folk.drop(); this.hud.classList.remove('viewing'); }
+  hideScreens(): void { this.map.hide(); for (const s of [this.title, this.cult, this.pause, this.cheatBox, this.dead, this.win]) s.classList.add('hidden'); this.avatar.close(); this.duel.hide(); this.gate.hide(); this.cavern.hide(); this.estate.hide(); this.social.hide(); this.rank.hide(); this.market.hide(); this.atlas.hide(); this.bout.hide(); this.fighter.hide(); this.folk.drop(); this.hud.classList.remove('viewing'); }
   /** why: lý do vừa phải rời võ đài. */
   openDuel(why = ''): void { this.duel.open(this.saveName, why); }
   private readonly cavern = new CavePanel((t, name) => this.cb.cave(t, name));
@@ -213,7 +220,7 @@ export class UIManager {
     const goal = save?.loops ? nextStory(save.trips) : null, cont = this.button(save ? `Tiếp Tục<small>${save.name ? `${save.name}, ` : ''}${goal ? stageName(goal) : areaName}, cảnh giới ${REALMS[save.realm].name}, ${time(save.playTime)}</small>` : 'Tiếp Tục', () => this.cb.continueGame());
     cont.disabled = !save;
     // Cột trái là nhân vật và thiết lập, cột phải là các nơi để đi
-    if (save) this.arms = ARMS[HEROES[save.avatar?.hero ?? 0]?.arms ?? 'kiem'];
+    if (save) this.arms = armsOf(save.avatar?.hero);
     const self = [...(save ? [cont, start, this.button('Đổi Dung Mạo', () => this.cb.editAvatar())] : [start, cont]), ...(this.account ? [this.button(`Sổ Tu Sĩ<small>${this.account.on ? 'Nhân vật được giữ trên máy chủ' : 'Đổi máy vẫn còn nhân vật'}</small>`, () => this.account?.open())] : []), this.button('Khẩu Quyết & Thiết Lập', () => this.showPause('title'))];
     const places = [
       ...(save ? [this.button('Thiên Hạ Đồ<small>Mười ba màn của hành trình</small>', () => this.openAtlas(save)), this.button('Bí Cảnh<small>Đi một mình hoặc rủ hai người bạn</small>', () => this.openCave(save)), this.button('Động Phủ<small>Vườn thuốc, linh tuyền, nhà bằng hữu</small>', () => this.openHome()), ...(this.social.ready ? [this.askMark(this.button('Đạo Hữu<small>Tông môn, đạo lữ, sư đồ</small>', () => this.social.open(this.asks ? 'asks' : undefined)))] : [])] : []),
@@ -233,11 +240,13 @@ export class UIManager {
     this.title.append(menu);
     this.title.classList.remove('hidden');
   }
-  showPause(from: 'title' | 'pause', quit = 'Lưu và về màn hình chính'): void {
+  showPause(from: 'title' | 'pause', quit = 'Lưu và về màn hình chính', swap = false): void {
     this.els.pauseQuit.textContent = quit;
+    this.els.pauseSwap.classList.toggle('hidden', !swap);
     this.helpFrom = from;
     // Khẩu quyết theo đúng binh khí đang cầm, để tên chiêu trong sách khớp với nút trên màn hình
-    const a = this.arms, art = (['combo', 'wave', 'dash', 'swords'] as const).map((id) => `<div class="slot small ${slotClass(id, a.id)}">${iconFor(id, a.id)}</div><span><kbd>${keyName(id === 'combo' ? 'Chuột trái' : SKILLS[id].key)}</kbd> <b>${artText(a, id).name}</b> ${artText(a, id).desc}</span>`).join('');
+    this.nameKeys(this.arms);
+    const a = this.arms, art = (['combo', 'wave', 'dash', 'swords'] as const).map((id) => `<div class="slot small ${slotClass(id, a.id)}">${iconFor(id, a)}</div><span><kbd>${keyName(id === 'combo' ? 'Chuột trái' : SKILLS[id].key)}</kbd> <b>${artText(a, id).name}</b> ${artText(a, id).desc}</span>`).join('');
     this.els.arms.innerHTML = `<h3>${a.name}</h3><p class="traitline"><b>${a.trait.name}</b> ${a.trait.desc}</p><div class="kitlist">${art}</div>`;
     this.els.moves.innerHTML = MOVE_IDS.map((id) => `<div><kbd>${inputName(MOVES[id].input)}</kbd></div><span><b>${moveText(a, id).name}</b> ${moveText(a, id).desc}</span>`).join('');
     this.els.pauseTitle.textContent = from === 'title' ? 'Khẩu Quyết' : 'Tạm Dừng';
@@ -276,8 +285,12 @@ export class UIManager {
     this.cheatBox.classList.add('hidden');
     return true;
   }
-  hidePause(): void { this.pause.classList.add('hidden'); this.social.hide(); }
+  hidePause(): void { this.pause.classList.add('hidden'); this.social.hide(); this.fighter.hide(); }
   get helpOpen(): boolean { return !this.pause.classList.contains('hidden') && this.helpFrom === 'title'; }
+
+  private showReach: (v: number) => void = () => {};
+  /** Lăn chuột hoặc chụm ngón đã đổi tầm nhìn: chép vào bảng, nếu không lần sau kéo thanh khác lại ghi đè số cũ. */
+  setReach(v: number): void { this.showReach(v); }
 
   private buildPause(): void {
     const p = h('div', 'panel pause'), head = h('header'), left = h('div'), sets = h('div', 'sets'), menu = h('nav', 'menu');
@@ -291,6 +304,7 @@ export class UIManager {
       show();
       l.append(i, o);
       sets.append(l);
+      if (key === 'reach') this.showReach = (v) => { i.value = String(this.settings.reach = v); show(); };
     };
     slider('Âm lượng', 'master', 0, 1); slider('Nhạc nền', 'music', 0, 1); slider('Hiệu ứng', 'sfx', 0, 1); slider(TOUCH ? 'Độ nhạy xoay' : 'Độ nhạy chuột', 'sensitivity', 0.2, 3); slider('Tầm nhìn xa', 'reach', REACH[0], REACH[1]);
     const q = h('div', 'opt', '<span>Đồ họa</span>'), seg = h('div', 'seg');
@@ -300,9 +314,16 @@ export class UIManager {
     }
     q.append(seg);
     sets.append(q);
+    const pick = <T,>(label: string, list: readonly (readonly [T, string])[], now: T, set: (v: T) => void): void => {
+      const row = h('div', 'opt', `<span>${label}</span>`), box = h('div', 'seg');
+      for (const [v, name] of list) { const b = this.button(name, () => { set(v); for (const c of box.children) c.classList.toggle('on', c === b); this.cb.settings({ ...this.settings }); }, now === v ? 'on' : ''); box.append(b); }
+      row.append(box); sets.append(row);
+    };
+    pick('Camera tự theo', [[0, 'Tắt'], [1, 'Vừa'], [2, 'Nhanh']] as const, this.settings.follow ?? 1, (v) => { this.settings.follow = v; });
+    pick('Nhìn lên xuống', [[false, 'Thuận'], [true, 'Đảo']] as const, this.settings.flip ?? false, (v) => { this.settings.flip = v; });
     this.els.pauseBack = this.button('', () => { if (this.helpFrom === 'title') this.hidePause(); else this.cb.resume(); });
     this.els.pauseQuit = this.button('Lưu và về màn hình chính', () => this.cb.toTitle());
-    menu.append(this.els.pauseBack, this.button(TOUCH ? 'Nhập mật lệnh' : 'Nhập mật lệnh (K)', () => this.openCheat()), this.els.social = this.askMark(this.button('Đạo Hữu', () => this.social.open())), this.els.pauseQuit);
+    menu.append(this.els.pauseBack, this.els.pauseSwap = this.button('Đổi nhân vật', () => this.fighter.open(), 'hidden'), this.button(TOUCH ? 'Nhập mật lệnh' : 'Nhập mật lệnh (K)', () => this.openCheat()), this.els.social = this.askMark(this.button('Đạo Hữu', () => this.social.open())), this.els.pauseQuit);
     left.append(sets, menu);
     const list = (rows: [string, string][]): string => rows.map(([k, t]) => `<div><kbd>${inputName(k)}</kbd></div><span>${t}</span>`).join('');
     const book = h('div', 'book');
@@ -380,7 +401,7 @@ export class UIManager {
     const who = { path: p.build.path, dao: p.hold.dao }, mine = SKILL_IDS.filter((id) => !SKILLS[id].path && !SKILLS[id].dao);
     const skillRow = (id: SkillId): HTMLElement => {
       const s = SKILLS[id], own = p.skills.has(id), wait = !fits(who, id), acts = h('div', 'acts');
-      const row = h('div', `row skill ${own && !wait ? '' : 'locked'}`, `<div class="slot small ${slotClass(id, p.arms.id, s)}">${iconFor(id, p.arms.id)}</div><div><b>${artText(p.arms, id).name}</b> ${id === 'combo' || s.key ? `<kbd>${keyName(id === 'combo' ? 'Chuột trái' : s.key)}</kbd>` : ''}${own ? rankMark(p, id) : ''}<p>${artText(p.arms, id).desc}${s.mp ? ` Tốn ${s.mp} nội lực.` : ''}</p></div>`);
+      const row = h('div', `row skill ${own && !wait ? '' : 'locked'}`, `<div class="slot small ${slotClass(id, p.arms.id, s)}">${iconFor(id, p.arms)}</div><div><b>${artText(p.arms, id).name}</b> ${id === 'combo' || s.key ? `<kbd>${keyName(id === 'combo' ? 'Chuột trái' : s.key)}</kbd>` : ''}${own ? rankMark(p, id) : ''}<p>${artText(p.arms, id).desc}${s.mp ? ` Tốn ${s.mp} nội lực.` : ''}</p></div>`);
       if (own && !wait) {
         if (ART_IDS.includes(id as ArtId) && id !== 'fly') {
           const put = h('div', 'put');
@@ -413,15 +434,15 @@ export class UIManager {
   }
   /** Đổi hình bốn nút đầu khi đổi binh khí, và vẽ thanh của cơ chế riêng. Chỉ chạm vào trang khi có thay đổi. */
   private showArms(p: Player, skills: SkillSystem): void {
-    const id = p.arms.id, t = this.els.trait;
-    if (this.shown.arms !== id) {
-      this.shown.arms = id; this.traitKey = ''; this.arms = p.arms;
+    const id = p.arms.id, who = p.arms.hero ?? id, t = this.els.trait;
+    if (this.shown.arms !== who) {
+      this.shown.arms = who; this.traitKey = ''; this.arms = p.arms; this.nameKeys(p.arms);
       for (const k of ['combo', 'wave', 'dash', 'swords'] as const) {
         const { box } = this.slots[k];
         box.classList.remove(...[...box.classList].filter((c) => c.startsWith('a-')));
         box.classList.add(`a-${id}`);
         box.querySelector('svg')?.remove();
-        box.insertAdjacentHTML('afterbegin', iconFor(k, id));
+        box.insertAdjacentHTML('afterbegin', iconFor(k, p.arms));
         box.title = artText(p.arms, k).name;
       }
       t.className = `trait a-${id}${id === 'thuong' || id === 'trong' ? ' hidden' : ''}`;
@@ -439,14 +460,19 @@ export class UIManager {
     t.classList.toggle('full', s.max > 0 && s.n >= s.max);
   }
   private traitKey = '';
+  /** Màn cảm ứng: nhãn dưới ba nút Q E R theo tên chiêu của nhân vật. */
+  private nameKeys(a: ArmsDef): void {
+    nameArts({ Q: artText(a, 'wave').name, E: artText(a, 'dash').name, R: artText(a, 'swords').name });
+    if (TOUCH) for (const k of ['wave', 'dash', 'swords'] as const) { const tag = this.slots[k]?.wrap.querySelector('kbd'); if (tag) tag.textContent = keyName(SKILLS[k].key); }
+  }
   /** Binh khí của nhân vật đang chơi, hoặc của bản lưu khi còn ở màn hình chính. */
-  private arms: ArmsDef = ARMS.kiem;
+  private arms: ArmsDef = armsOf(0);
   /** Bốn ô chiêu đang đặt, chạm vào ô để cất chiêu ra. */
   private loadout(p: Player): HTMLElement {
     const row = h('div', 'row loadout');
     p.carried.forEach((id, i) => {
       const b = this.button('', () => { if (id) this.cb.act({ t: 'slot', id, i }); }, 'hold');
-      b.innerHTML = `<kbd>${i + 1}</kbd><div class="slot small ${id ? slotClass(id, p.arms.id, SKILLS[id]) : 'void'}">${id ? iconFor(id, p.arms.id) : ''}</div><span>${id ? SKILLS[id].name : 'Ô trống'}</span>`;
+      b.innerHTML = `<kbd>${i + 1}</kbd><div class="slot small ${id ? slotClass(id, p.arms.id, SKILLS[id]) : 'void'}">${id ? iconFor(id, p.arms) : ''}</div><span>${id ? SKILLS[id].name : 'Ô trống'}</span>`;
       b.disabled = !id; if (id) b.title = `Cất ${SKILLS[id].name}`;
       row.append(b);
     });
@@ -791,7 +817,7 @@ export class UIManager {
     if (s) s.textContent = who;
   }
   objective(t: string): void { this.text('objective', t); }
-  areaBanner(name: string, sub: string, boss = false): void { this.els.area.className = `area${boss ? ' duel' : ''}`; this.els.area.innerHTML = `<h2>${name}</h2><p>${sub}</p>`; this.areaT = boss ? 2.6 : 4; }
+  areaBanner(name: string, sub: string, boss = false, long = false): void { this.els.area.className = `area${boss ? ' duel' : ''}${long ? ' long' : ''}`; this.els.area.innerHTML = `<h2>${name}</h2><p>${sub}</p>`; this.areaT = boss ? 2.6 : 4; }
   bumpStones(): void { const p = this.els.purse; p.classList.remove('bump'); void p.offsetWidth; p.classList.add('bump'); }
   clearTransient(): void {
     this.endStreak();

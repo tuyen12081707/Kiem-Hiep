@@ -1,4 +1,4 @@
-import { clamp } from '../core/math';
+import { clamp, lerp, smoothstep } from '../core/math';
 
 /** Va chạm thuần logic trên mặt phẳng XZ cộng độ cao mặt đất. Mọi di chuyển trong game đều đi qua CollisionWorld.move. */
 
@@ -25,6 +25,9 @@ function shapeDistance(s: BoundsShape, x: number, z: number): number {
 }
 
 export interface Mover { x: number; y: number; z: number }
+/** Khối nhà camera không được lọt vào trong. top là độ cao nóc. */
+export interface Wall { x: number; z: number; r: number; top: number }
+export interface Boom { rise: number; open: number }
 
 const MAX_SUBSTEP = 0.18;
 
@@ -32,8 +35,15 @@ export class CollisionWorld {
   readonly colliders: Collider[] = [];
   /** Cổng/kết giới tạm thời, bật tắt theo trận đấu. */
   readonly dynamic = new Set<Collider>();
+  /** Vòng chắn võ đài: ai ở trong thì không ra được. Bán kính đổi được giữa trận, đứng yên cũng bị đẩy vào. */
+  ring: { x: number; z: number; r: number } | null = null;
   private readonly grid = new Map<number, Collider[]>();
   private readonly cell = 4;
+  /** Chỉ camera đọc. Cột, cổng, tượng và cây tự mờ khi che người chơi nên không khai ở đây. */
+  readonly walls: Wall[] = [];
+  /** Độ cao của mặt lưới đất đang vẽ, nếu khu vực có. */
+  relief: ((x: number, z: number) => number) | null = null;
+  private readonly slopes = new Float64Array(19);
 
   constructor(readonly heightAt: (x: number, z: number) => number, readonly bounds: BoundsShape[]) {}
 
@@ -67,7 +77,7 @@ export class CollisionWorld {
   boundaryDistance(x: number, z: number): number {
     let d = Infinity;
     for (const s of this.bounds) d = Math.min(d, shapeDistance(s, x, z));
-    return d;
+    return this.ring ? Math.max(d, Math.hypot(x - this.ring.x, z - this.ring.z) - this.ring.r) : d;
   }
 
   /** Độ xuyên của hình tròn bán kính r vào collider; > 0 là đang lún. */
@@ -159,16 +169,33 @@ export class CollisionWorld {
     return Math.hypot(p.x - sx - dx, p.z - sz - dz) > len * 0.5 + 1e-4;
   }
 
-  /** Tỉ lệ [0..1] đoạn thẳng đi được trước khi chạm vật cản chắn camera hoặc mặt đất. */
-  raycast(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): number {
-    const n = 26;
-    for (let i = 1; i <= n; i++) {
-      const t = i / n;
-      const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
-      if (y < this.heightAt(x, z) + 0.2) return (i - 1) / n;
-      for (const c of this.near(x, z)) if (c.blocksCamera && CollisionWorld.penetration(c, x, z, r) > 0) return (i - 1) / n;
+  /** Chỗ cao nhất của đất mà camera phải đứng trên. */
+  crest(x: number, z: number): number { const y = this.heightAt(x, z); return this.relief ? Math.max(y, this.relief(x, z)) : y; }
+  /**
+   * Cần camera: từ điểm ngắm lùi ra `want` mét. Đất dâng sau lưng thì nâng góc trước (`rise`, tối đa `lift`), còn thiếu mới rút ngắn (`open`, phần chiều dài dùng được).
+   */
+  boom(ax: number, ay: number, az: number, yaw: number, pitch: number, want: number, lift: number): Boom {
+    const sx = -Math.sin(yaw), sz = -Math.cos(yaw), run = want * Math.cos(pitch), n = 16, ang = this.slopes;
+    const rim = (h: number): number => Math.atan2(this.crest(ax + sx * h, az + sz * h) + Math.min(0.5, 0.15 * h) - ay, h);
+    let need = -9;
+    for (let i = 1; i <= n; i++) { ang[i] = rim((run * i) / n); need = Math.max(need, ang[i]); }
+    // Vách quá dốc thì nâng góc cũng không vượt qua được, nâng nửa vời chỉ làm hình chao: để nguyên góc và kéo gần
+    const cap = Math.min(lift * smoothstep(-0.05, 0.2, pitch), Math.max(0, 1.25 - pitch));
+    const rise = clamp(need - pitch, 0, cap) * smoothstep(cap + 0.35, cap, need - pitch), p = pitch + rise, flat = Math.cos(p) * want;
+    let open = 1;
+    for (let i = 1; i <= n; i++) if (ang[i] > p + 1e-4) {
+      // Chia đôi để ra đúng chỗ chạm, nếu không độ dài nhảy theo bậc của mẫu đo
+      let lo = (run * (i - 1)) / n, hi = (run * i) / n;
+      for (let j = 0; j < 7; j++) { const m = (lo + hi) / 2; if (m > 0.05 && rim(m) > p) hi = m; else lo = m; }
+      open = Math.min(1, lo / flat); break;
     }
-    return 1;
+    for (const w of this.walls) {
+      const dx = w.x - ax, dz = w.z - az, side = Math.abs(dx * sz - dz * sx), at = dx * sx + dz * sz - Math.sqrt(Math.max(0, w.r * w.r - side * side));
+      if (side >= w.r || at <= 0 || at >= flat) continue;
+      // Tia chỉ sượt qua mép thì chưa kéo, càng cắt sâu càng kéo gần
+      open = Math.min(open, lerp(1, at / flat, smoothstep(0, Math.min(1.6, w.r * 0.5), w.r - side) * smoothstep(w.top + 0.4, w.top - 1.2, ay + Math.tan(p) * at)));
+    }
+    return { rise, open };
   }
 
   /** Tầm nhìn cho AI bắn xa. */

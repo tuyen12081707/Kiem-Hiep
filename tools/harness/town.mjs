@@ -14,6 +14,7 @@ const before = await g(a, () => localStorage.getItem('than-kiem-luc.save'));
 try {
 if (on('gap')) {
 await enter(c); r.check(await g(c, () => [...__game.town.souls.values()].filter((s) => s.kind === 'elder').length >= 1), 'thành vắng vẫn có trưởng lão ngồi thiền');
+{ const yaw = () => g(c, () => { __game.cam.follow = 0; return __game.cam.yaw; }); await c.mouse.move(400, 300); await c.waitForTimeout(150); const y = await yaw(); await c.mouse.move(600, 300, { steps: 8 }); await c.waitForTimeout(250); const d = Math.abs(await yaw() - y) % 6.283; r.check(d > 0.3 && d < 6, 'vào thành là rê chuột xoay được ngay, khỏi phải nhấp', d.toFixed(2)); }
 await c.screenshot({ path: `${OUT}/town_alone.png` });
 await c.keyboard.press('Escape'); await state(c, 'paused'); await c.click('text=Rời Tiên Thành'); await state(c, 'title', 15000);
 }
@@ -24,7 +25,8 @@ r.check(await g(a, () => { const s = [...__game.town.souls.values()].find((q) =>
 
 const near = async () => { await g(a, () => { __game.player.place(0, 5, 0); }); await g(b, () => __game.player.place(0.6, 7.2, Math.PI)); await wait(a, () => [...__game.town.foes.values()].some((f) => Math.hypot(f.pos.x - 0.6, f.pos.z - 7.2) < 0.3)); };
 if (!on('gap')) await enter(c);
-const apart = () => g(c, () => __game.player.place(-9, 20, 0)); if (!on('gap')) await apart();
+// Phải đợi máy kia thấy người thứ ba đã đi xa, nếu không phím F mở nhầm thẻ của người đó
+const apart = async () => { await g(c, () => __game.player.place(-9, 20, 0)); await Promise.all([a, b].map((p) => wait(p, () => [...__game.town.foes.values()].some((f) => Math.hypot(f.pos.x + 9, f.pos.z - 20) < 0.5)))); }; if (!on('gap')) await apart();
 if (on('gap')) {
 // Đi lại, thiền, bay: máy kia thấy đúng dáng
 await near(); await b.keyboard.down('KeyD'); await b.waitForTimeout(900); const mid = await g(a, () => [...__game.town.foes.values()][0].loco.speed); await b.keyboard.up('KeyD'); r.check(mid > 1, 'thấy người khác đang chạy', mid.toFixed(1));
@@ -80,8 +82,8 @@ await a.screenshot({ path: `${OUT}/town_rucave.png` });
 }
 if (on('dau')) {
 // Mời tỷ thí: từ thẻ, nhận bằng phím F, đấu xong về lại khu cũ
-await near(); await wait(a, () => document.querySelector('.prompt span')?.textContent === 'Mộ Kinh Vũ'); await a.keyboard.press('KeyF'); await a.click('text=Mời tỷ thí'); r.check(await wait(b, () => /Lục Vô Trần mời/.test(document.querySelector('.invite:not(.hidden)')?.textContent ?? '')), 'lời mời tới nơi'); await b.screenshot({ path: `${OUT}/town_invite.png` });
-await b.keyboard.press('KeyF'); const met = await Promise.all([a, b].map((p) => wait(p, () => __game.duel && __game.state === 'playing' && [...__game.duel.foes.values()].some((f) => f.alive), null, 25000))); r.check(met.every(Boolean), 'nhận lời thì cả hai lên võ đài riêng');
+await near(); await wait(a, () => document.querySelector('.prompt span')?.textContent === 'Mộ Kinh Vũ'); await a.keyboard.press('KeyF'); await a.click('.tucard >> text=5 phút, hạ 5'); await a.screenshot({ path: `${OUT}/town_theleduel.png` }); await a.click('text=Mời tỷ thí'); r.check(await wait(b, () => /Lục Vô Trần mời/.test(document.querySelector('.invite:not(.hidden)')?.textContent ?? '')), 'lời mời tới nơi'); r.check(/5 phút, hạ 5 lần là thắng\. Bạn ra sân bằng nhân vật chính/.test(await g(b, () => document.querySelector('.invite')?.textContent)), 'lời mời ghi rõ thể lệ và người ra sân', await g(b, () => document.querySelector('.invite small.law')?.textContent)); await b.screenshot({ path: `${OUT}/town_invite.png` });
+await b.keyboard.press('KeyF'); const met = await Promise.all([a, b].map((p) => wait(p, () => __game.duel && __game.state === 'playing' && [...__game.duel.foes.values()].some((f) => f.alive), null, 25000))); r.check(met.every(Boolean), 'nhận lời thì cả hai lên võ đài riêng'); r.check((await Promise.all([a, b].map((p) => wait(p, () => __game.duel.meta?.s === 300 && __game.duel.meta.g === 5 && __game.duel.phase === 'play', null, 15000)))).every(Boolean), 'trận theo đúng thể lệ người mời chọn');
 r.check(await wait(c, () => __game.town.foes.size === 0), 'hai người rời thành');
 await a.keyboard.press('Escape'); await state(a, 'paused'); await a.click('text=Về Tiên Thành'); r.check(await wait(a, (room) => __game.state === 'playing' && __game.town?.link.room === room, ROOM, 25000), 'đấu xong về lại đúng khu cũ');
 const after = await g(a, () => JSON.parse(localStorage.getItem('than-kiem-luc.save'))), b0 = JSON.parse(before); r.check(after.realm === b0.realm && after.stones === b0.stones && after.area === b0.area && after.name === b0.name && b0.skills.every((k) => after.skills.includes(k)) && JSON.stringify(after.upgrades) === JSON.stringify(b0.upgrades), 'bản lưu không bị trận đấu ghi đè', ['realm', 'stones', 'area', 'name', 'skills', 'upgrades'].filter((k) => JSON.stringify(after[k]) !== JSON.stringify(b0[k])).map((k) => `${k}: ${JSON.stringify(b0[k])} thành ${JSON.stringify(after[k])}`).join('; '));

@@ -15,13 +15,23 @@ PAL = {
 }
 def lin(h): return [((c / 12.92) if c <= .04045 else ((c + .055) / 1.055) ** 2.4) for c in ((h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255)]
 
+def outward(vs, fs):
+    """Khối kín mà mặt quay vào trong thì lật ra. Game chỉ vẽ mặt ngoài: lộn mặt là nhìn xuyên xuống đáy khối, như mặt cầu từng hiện thấp hơn chân người gần một mét."""
+    edge, vol = {}, 0
+    for f in fs:
+        for i, a in enumerate(f):
+            b = f[(i + 1) % len(f)]
+            if (Vector(vs[a]) - Vector(vs[b])).length > 1e-6: k = (min(a, b), max(a, b)); edge[k] = edge.get(k, 0) + 1
+        for i in range(1, len(f) - 1): vol += Vector(vs[f[0]]).dot(Vector(vs[f[i]]).cross(Vector(vs[f[i + 1]])))
+    return [tuple(reversed(f)) for f in fs] if vol < 0 and all(n == 2 for n in edge.values()) else fs
+
 class Kit:
     def __init__(s): s.v = []; s.f = []; s.m = []; s.uv = []; s.mats = []; s.c = []; s.n = []
     def mat(s, n):
         if n not in s.mats: s.mats.append(n)
         return s.mats.index(n)
     def add(s, vs, fs, mat, uvs=None, shade=None, normal=None):
-        o = len(s.v); g, h = PAL[mat]; k = s.mat(g); s.v += [tuple(p) for p in vs]; q = lin(h); s.c += [[c * (shade[i] if shade else 1) for c in q] for i in range(len(vs))]; s.n += normal or [None] * len(vs)
+        fs = outward(vs, fs); o = len(s.v); g, h = PAL[mat]; k = s.mat(g); s.v += [tuple(p) for p in vs]; q = lin(h); s.c += [[c * (shade[i] if shade else 1) for c in q] for i in range(len(vs))]; s.n += normal or [None] * len(vs)
         for f in fs: s.f.append(tuple(i + o for i in f)); s.m.append(k); s.uv.append([uvs[i] for i in f] if uvs else [(0, 0)] * len(f))
     def box(s, x, y, z, w, d, h, mat, rot=0, taper=1, cut=1):
         """Hộp tâm (x, y), đáy ở z. cut chia mặt dài để màu đỉnh có chỗ bám."""

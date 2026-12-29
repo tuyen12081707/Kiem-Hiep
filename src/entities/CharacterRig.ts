@@ -52,7 +52,10 @@ export interface Locomotion {
 }
 
 const IDX = Object.fromEntries(JOINTS.map((j, i) => [j, i * 3])) as Record<JointName, number>;
-const FOOT = new THREE.Vector3();
+const FOOT = new THREE.Vector3(), HIP = new THREE.Vector3(), AIM = new THREE.Vector3(), LEG = new THREE.Vector3(), AXIS = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
+const Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), SIDES = ['R', 'L'] as const;
+/** Những tư thế chân không đặt trên đất: không dò mặt đất dưới từng bàn chân. */
+const OFF_FEET = new Set<ClipName | null>(['death', 'meditate', 'levitate', 'ride', 'backflip', 'plunge']);
 const HY = JOINTS.length * 3, BY = HY + 1;
 /** Các trục có thể quay trọn vòng (xoay người, lộn ngược). */
 const WRAPPED = [IDX.body + 1, IDX.hips];
@@ -599,28 +602,71 @@ export class CharacterRig {
     }
   }
 
-  /** Nội suy tư thế giữa hai tick mô phỏng để tay chân mượt trên màn hình 90 đến 144 Hz. */
-  interpolatePose(alpha: number): void {
+  /** Nội suy tư thế giữa hai tick mô phỏng để tay chân mượt trên màn hình 90 đến 144 Hz. floor: độ cao mặt đất, để từng bàn chân đặt đúng bậc thang và mặt dốc; chỉ là hình, hitbox không đổi. */
+  interpolatePose(alpha: number, dt = 0, floor: ((x: number, z: number) => number) | null = null): void {
     const { pose, prev, shown } = this;
     for (let i = 0; i < POSE_SIZE; i++) { const d = pose[i] - prev[i]; shown[i] = Math.abs(d) > 2.6 ? pose[i] : prev[i] + d * alpha; }
     this.applyPose(shown);
+    this.footed = damp(this.footed, floor && !OFF_FEET.has(this.clip) ? 1 : 0, 14, dt);
+    if (floor && this.footed > 0.02) this.plant(floor, this.footed * clamp01(1 - this.joints.body.position.y / 0.15));
   }
+  private footed = 0;
+  /** Hông đang hạ bao nhiêu mét so với tư thế của tick mô phỏng, để áo choàng hạ theo vai. */
+  private sag = 0;
   private applyPose(p = this.pose): void {
+    this.sag = 0;
     for (const j of JOINTS) { const i = IDX[j]; this.joints[j].rotation.set(p[i], p[i + 1], p[i + 2]); }
     this.joints.hips.position.y = this.model.hipY + p[HY];
     this.joints.body.position.y = p[BY];
     this.joints.hips.position.y += this.sunk();
+    for (const s of SIDES) this.level(s);
+  }
+  /** Cổ chân bên s trong hệ của rig; q nhận hướng của cẳng chân. */
+  private ankle(s: 'R' | 'L', q: THREE.Quaternion): THREE.Vector3 {
+    const { joints, model } = this, v = FOOT.copy(model.local[`ft${s}`]);
+    q.identity();
+    for (const j of [`kn${s}`, `th${s}`, 'hips', 'body'] as const) { v.applyQuaternion(joints[j].quaternion).add(joints[j].position); q.premultiply(joints[j].quaternion); }
+    return v;
+  }
+  /** Bẻ cổ chân cho mũi và gót giày không cắm xuống đất: cổ chân càng thấp thì bàn chân càng phải nằm ngang. Góc chặn đổi liên tục theo độ cao, kể cả lúc bàn chân chúc thẳng đứng, nên không giật. */
+  private level(s: 'R' | 'L'): void {
+    const v = this.ankle(s, Q0), ft = this.joints[`ft${s}`], sole = this.model.sole[s];
+    for (const t of [-1, 1]) {
+      const r = LEG.copy(t < 0 ? sole.toe : sole.heel).applyQuaternion(ft.quaternion).applyQuaternion(Q0), a = AXIS.copy(X).applyQuaternion(Q0), k = (a.z * r.x - a.x * r.z) * t, c = a.y * a.dot(r), y = v.y + c, h = Math.hypot(r.y - c, k); if (h < 0.02) continue;
+      // e: độ dốc từ cổ chân tới mũi (hoặc gót), −90 độ là chúc thẳng xuống, quá nữa là gập ngược ra sau
+      const e = Math.atan2(r.y - c, k), now = e > 2.4 ? e - TAU : e, least = y < h ? -Math.asin(Math.max(-1, y / h)) : -Math.PI / 2 - (y - h) * 10;
+      if (now < least) ft.quaternion.premultiply(Q1.setFromAxisAngle(X, (least - now) * t));
+    }
+  }
+  /** Mặt đất dưới hai chân cao thấp khác nhau: hạ hông theo chân trụ phía thấp, co gối chân phía cao. */
+  private plant(floor: (x: number, z: number) => number, k: number): void {
+    const { joints, model, root } = this, size = this.style.scale, c = Math.cos(root.rotation.y), n = Math.sin(root.rotation.y), up = { R: 0, L: 0 };
+    let drop = 0;
+    for (const s of SIDES) {
+      const v = this.ankle(s, Q0), high = v.y + model.sole[s].toe.y, m = LEG.copy(model.sole[s].toe).add(model.sole[s].heel).multiplyScalar(0.5).applyQuaternion(joints[`ft${s}`].quaternion).applyQuaternion(Q0).add(v);
+      up[s] = clamp((floor(root.position.x + (m.x * c + m.z * n) * size, root.position.z + (m.z * c - m.x * n) * size) - root.position.y) / size, -0.4, 0.45) * k;
+      drop = Math.min(drop, up[s] * clamp01(1 - high / 0.12));
+    }
+    if (drop > -0.004 && up.R < 0.004 && up.L < 0.004) return;
+    joints.hips.position.y += drop; this.sag = drop * size;
+    for (const s of SIDES) {
+      const lift = up[s] - drop; if (lift < 0.004) continue;
+      const th = joints[`th${s}`], kn = joints[`kn${s}`], ft = joints[`ft${s}`], a = model.thigh, b = model.shin, v = this.ankle(s, Q0);
+      Q0.multiply(ft.quaternion); // hướng bàn chân phải giữ nguyên
+      Q1.copy(joints.body.quaternion).multiply(joints.hips.quaternion);
+      const o = HIP.copy(th.position).applyQuaternion(joints.hips.quaternion).add(joints.hips.position).applyQuaternion(joints.body.quaternion).add(joints.body.position), t = AIM.copy(v).sub(o); t.y += lift;
+      const d = clamp(t.length(), (a + b) * 0.4, a + b - 0.002);
+      kn.rotation.x = Math.PI - Math.acos(clamp((a * a + b * b - d * d) / (2 * a * b), -1, 1));
+      Q2.copy(Q1).invert(); t.applyQuaternion(Q2).normalize();
+      const now = LEG.copy(model.local[`ft${s}`]).applyQuaternion(kn.quaternion).add(kn.position).applyQuaternion(th.quaternion).normalize();
+      th.quaternion.premultiply(Q2.setFromUnitVectors(now, t));
+      ft.quaternion.copy(Q1.multiply(th.quaternion).multiply(kn.quaternion).invert()).multiply(Q0);
+    }
   }
   /** Bàn chân thấp nhất đang lún dưới mặt đất bao nhiêu. Thế tấn đặt góc chân bằng tay nên hông phải nhấc lên cho vừa. */
   private sunk(): number {
-    const { joints, model } = this;
     let low = 0;
-    for (const s of ['R', 'L'] as const) {
-      const v = FOOT.copy(model.local[`ft${s}`]);
-      for (const j of [`kn${s}`, `th${s}`, 'hips'] as const) v.applyQuaternion(joints[j].quaternion).add(joints[j].position);
-      v.applyQuaternion(joints.body.quaternion).add(joints.body.position);
-      low = Math.max(low, model.bind[`ft${s}`].y - v.y);
-    }
+    for (const s of SIDES) low = Math.max(low, -this.model.sole[s].toe.y - this.ankle(s, Q0).y);
     return low;
   }
 
@@ -683,9 +729,9 @@ export class CharacterRig {
     HIPS.setFromMatrixPosition(this.joints.hips.matrixWorld); NECK.setFromMatrixPosition(this.joints.head.matrixWorld);
     for (const c of this.cloths) c.update(dt, HIPS, NECK, yaw, y, (this.model.waist[2] + 0.05) * this.style.scale);
   }
-  /** Dời lưới vải theo phần nội suy giữa hai tick để không lệch khỏi thân. */
+  /** Dời lưới vải theo phần nội suy giữa hai tick và quãng hông hạ trên bậc thang để không lệch khỏi thân. */
   offsetCloth(dx: number, dy: number, dz: number): void {
-    for (const c of this.cloths) c.mesh.position.set(dx, dy, dz);
+    for (const c of this.cloths) c.mesh.position.set(dx, dy + this.sag, dz);
   }
   addTo(scene: THREE.Object3D): void {
     scene.add(this.root);

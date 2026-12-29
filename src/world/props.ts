@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2, makeRng, noise2, TAU } from '../core/math';
 import { TOUCH } from '../engine/device';
+import type { LandGrid } from './footing';
 import { depthFor, FOG_GLSL, fxMaterial, NOISE_GLSL, pbr, U, type PatchOptions } from '../engine/materials';
 
 /** Thư viện đạo cụ procedural dùng chung cho các khu vực. */
 
-export interface Placement { x: number; y: number; z: number; rot?: number; scale?: number; sy?: number; tiltX?: number; tiltZ?: number; color?: THREE.Color }
+export interface Placement { x: number; y: number; z: number; rot?: number; scale?: number; sy?: number; tiltX?: number; tiltZ?: number; color?: THREE.Color; /** Nhân thêm bề ngang. */ sx?: number }
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 
 export function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, list: Placement[], opts: { cast?: boolean; receive?: boolean; depth?: THREE.Material } = {}): THREE.InstancedMesh {
@@ -16,7 +17,7 @@ export function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, list: 
   mesh.count = list.length;
   list.forEach((p, i) => {
     const s = p.scale ?? 1;
-    _m.compose(_p.set(p.x, p.y, p.z), _q.setFromEuler(_e.set(p.tiltX ?? 0, p.rot ?? 0, p.tiltZ ?? 0)), _s.set(s, s * (p.sy ?? 1), s));
+    _m.compose(_p.set(p.x, p.y, p.z), _q.setFromEuler(_e.set(p.tiltX ?? 0, p.rot ?? 0, p.tiltZ ?? 0)), _s.set(s * (p.sx ?? 1), s * (p.sy ?? 1), s));
     mesh.setMatrixAt(i, _m);
     if (p.color) mesh.setColorAt(i, p.color);
   });
@@ -61,7 +62,7 @@ export function terrain(x0: number, x1: number, z0: number, z1: number, step: nu
   g.setIndex(idx);
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, mat);
-  m.receiveShadow = true;
+  m.receiveShadow = true; m.userData.walk = 'đất'; m.userData.grid = { x0, z0, dx: (x1 - x0) / nx, dz: (z1 - z0) / nz, nx, nz } satisfies LandGrid;
   return m;
 }
 
@@ -452,13 +453,14 @@ export class Portal {
   constructor(readonly x: number, readonly z: number, y: number, rot: number) {
     const ring: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 18; i++) { const a = (i / 18) * TAU; ring.push(new THREE.BoxGeometry(0.42, 0.56 + (i % 3) * 0.05, 0.5).translate(0, 1.75, 0).rotateZ(a)); }
-    this.group.add(solid(combine(ring).translate(0, 1.75, 0), MAT.stone(0.4)));
-    this.group.add(solid(new THREE.CylinderGeometry(1.7, 1.9, 0.16, 28).translate(0, 0.04, 0), MAT.stone(0.5)));
+    // Vòng đá chìm một phần để ngưỡng cửa ngang mặt sàn, bước qua không vấp
+    this.group.add(solid(combine(ring).translate(0, 1.47, 0), MAT.stone(0.4)));
+    this.group.add(solid(new THREE.CylinderGeometry(1.7, 1.9, 0.16, 28).translate(0, -0.02, 0), MAT.stone(0.5)));
     const swirl = fxMaterial(/* glsl */ `uniform float uPower;
       void main(){ vec2 p=(vUv-.5)*2.; float r=length(p), a=atan(p.y,p.x); float n=fbm2(vec2(a*1.6+r*5.-uTime*1.6,r*4.-uTime*.8)); float n2=vn2(vec2(a*3.+uTime,r*9.-uTime*2.5));
         float m=smoothstep(1.,.86,r); vec3 c=mix(vec3(.02,.32,.27),vec3(.35,1.9,1.35),n*n*1.6)+vec3(.6,1.2,1.)*pow(n2,5.)*1.4; c+=vec3(.5,2.2,1.6)*smoothstep(.74,.97,r)*.9;
         gl_FragColor=vec4(c*m*uPower,m*uPower*.92); }`, { uPower: this.power });
-    this.group.add(new THREE.Mesh(new THREE.CircleGeometry(1.52, 48).translate(0, 1.75, 0), swirl));
+    this.group.add(new THREE.Mesh(new THREE.CircleGeometry(1.52, 48).translate(0, 1.47, 0), swirl));
     this.group.position.set(x, y, z);
     this.group.rotation.y = rot;
   }

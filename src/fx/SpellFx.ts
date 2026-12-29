@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp01 } from '../core/math';
 import { fxMaterial } from '../engine/materials';
+import { Forms } from './Forms';
 import { birdGeometry, foxGeometry, dragonGeometry, lotusGeometry, shardGeometry } from './shapes';
 import { Showpieces, type ShowId } from './Showpiece';
 
@@ -46,6 +47,7 @@ const RUNE = /* glsl */ `
 export class SpellFx {
   readonly group = new THREE.Group();
   readonly shows = new Showpieces();
+  /** Hình khối của chiêu Q từng nhân vật. */ readonly forms: Forms;
   private readonly swarm: THREE.InstancedMesh;
   private readonly swords: Sword[] = [];
   private readonly runes: Fx[] = [];
@@ -66,7 +68,8 @@ export class SpellFx {
   private readonly eye = new THREE.Vector3();
   /** ground: độ cao mặt đất, để trận đồ ôm theo địa hình. */
   constructor(scene: THREE.Scene, private readonly ground: (x: number, z: number) => number) {
-    scene.add(this.group, this.shows.group);
+    this.forms = new Forms(ground);
+    scene.add(this.group, this.shows.group, this.forms.group);
     const mat = fxMaterial(/* glsl */ `varying vec3 vC; void main(){ vec3 V=normalize(cameraPosition-vWPos); float f=pow(1.-abs(dot(normalize(vN),V)),1.4);
       if(vUv.x>1.5){ float x=abs(vUv.x-2.5)*2., y=clamp(vUv.y,0.,1.); float a=pow(max(1.-x,0.),2.5)*pow(1.-y,1.8)*(.55+.6*vn2(vec2(x*5.,y*7.-uTime*9.))); gl_FragColor=vec4(vC*a*.8,a*.4); return; }
       float edge=vUv.x<.5?.55+.45*smoothstep(.0,.5,vUv.y):.35; vec3 c=vC*(edge*.8+f*.75)+vec3(.35,.4,.4)*(pow(f,3.)+.35*edge)*(1.-step(.5,vUv.x)); gl_FragColor=vec4(c,.88); }`, {}, { ...GLAZE });
@@ -301,6 +304,7 @@ export class SpellFx {
   update(dt: number, camera: THREE.Camera): void {
     this.eye.copy(camera.position);
     this.shows.update(dt, this.eye);
+    this.forms.update(dt);
     const any = this.swords.some((s) => s.state !== 'free');
     this.swarm.visible = any;
     if (any) this.swords.forEach((s, i) => {
@@ -349,7 +353,7 @@ export class SpellFx {
   /** Hiệu ứng lớn đặt trên mặt đất, yaw là hướng ra chiêu. */
   show(id: ShowId, x: number, z: number, yaw: number): void { this.shows.play(id, x, this.ground(x, z), z, yaw); }
   clear(): void {
-    this.shows.clear();
+    this.shows.clear(); this.forms.clear();
     for (const s of this.swords) { s.state = 'free'; s.hit = null; }
     for (const list of [this.runes, this.pillars, this.domes, this.papers, this.lotuses, this.shards, this.dragons, this.birds, this.foxes, [this.hand], this.bolts]) for (const f of list) f.mesh.visible = false;
   }

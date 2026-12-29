@@ -9,11 +9,15 @@ import type { Hero } from '../core/hero';
 import { MATE, teachBlock, type AskKind } from '../core/ties';
 import { friends } from './HomePanel';
 import { HEROES } from '../core/heroes';
+import { CALL_RULES, ruleOfRoom, ruleText, type Rule } from '../core/bout';
+import { readFighter } from '../entities/fighter';
 import { portrait } from './portraits';
 import { radarSvg } from './radar';
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-export interface TownCallbacks { say(text: string): Promise<string | null>; invite(s: Soul, cave?: boolean): void; visit(who: string): void; answer(s: Soul, yes: boolean, room: string): void; report(s: Soul, why: number): Promise<boolean>; /** Dấu việc trên đầu trưởng lão. */ mark(name: string): string; /** Nhân vật của mình, null nếu chưa có sổ tu sĩ. */ me(): Hero | null; ask(who: string, k: AskKind): Promise<string | null>; opened(): void; closed(): void; notice(text: string, tone: 'info' | 'warn' | 'gold'): void }
+/** Lên võ đài bằng ai: tên lấy từ danh sách nhân vật, không phải chữ người khác gõ. */
+const lineup = (): string => { const i = readFighter(); return `Bạn ra sân bằng ${i === null ? 'nhân vật chính' : HEROES[i].name}`; };
+export interface TownCallbacks { say(text: string): Promise<string | null>; invite(s: Soul, cave?: boolean, law?: Rule): void; visit(who: string): void; answer(s: Soul, yes: boolean, room: string): void; report(s: Soul, why: number): Promise<boolean>; /** Dấu việc trên đầu trưởng lão. */ mark(name: string): string; /** Nhân vật của mình, null nếu chưa có sổ tu sĩ. */ me(): Hero | null; ask(who: string, k: AskKind): Promise<string | null>; opened(): void; closed(): void; notice(text: string, tone: 'info' | 'warn' | 'gold'): void }
 interface Tag { root: HTMLElement; bubble: HTMLElement; until: number }
 
 /** Lớp giao diện của Tiên Thành: tên trên đầu, lời nói, khung chat, thẻ tu sĩ, lời mời. Chữ của người khác luôn đặt bằng textContent. */
@@ -85,7 +89,7 @@ export class TownUI {
   invited(s: Soul, room: string): void {
     const done = (yes: boolean): void => { this.toast.classList.add('hidden'); this.cb.answer(s, yes, room); };
     const row = h('div', 'actions'); row.append(this.button('Nhận lời', () => done(true), 'btn'), this.button('Để khi khác', () => done(false), 'btn'));
-    this.toast.replaceChildren(h('p', '', `${s.name} ${forCave(room) ? 'rủ bạn vào bí cảnh' : 'mời bạn tỷ thí'}`), row, ...(TOUCH ? [] : [h('small', '', 'Nhấn F để nhận lời khi đang đi lại')]));
+    this.toast.replaceChildren(h('p', '', `${s.name} ${forCave(room) ? 'rủ bạn vào bí cảnh' : 'mời bạn tỷ thí'}`), ...(forCave(room) ? [] : [h('small', 'law', `${ruleText(ruleOfRoom(room))}. ${lineup()}`)]), row, ...(TOUCH ? [] : [h('small', '', 'Nhấn F để nhận lời khi đang đi lại')]));
     this.toast.classList.remove('hidden');
     this.accept = () => done(true);
     this.toastT = performance.now() + TOWN.inviteLife;
@@ -136,6 +140,8 @@ export class TownUI {
     this.hud.parentElement?.classList.add('viewing');
     this.cb.opened();
   }
+  /** Thể lệ mời tỷ thí, nhớ tới lúc rời thành. */
+  private law: Rule = CALL_RULES[0];
   private renderCard(s: Soul): void {
     const c = s.card, panel = h('div', 'panel tucard'), path = c.path ? PATHS[c.path] : null, mods = buildMods({ path: c.path, roots: c.roots, talents: c.talents });
     const head = h('header'); head.append(h('h2', '', s.name), h('p', `state ${s.kind}`, s.kind === 'elder' ? `${s.title}, nhân vật của game` : s.title));
@@ -153,7 +159,12 @@ export class TownUI {
     const tal = h('p', 'talents', c.talents.length ? `Thiên phú: ${c.talents.map((t) => TALENTS[t].name).join(', ')}` : 'Chưa khai mở thiên phú');
     const acts = h('div', 'actions'), note = h('p', 'note');
     note.setAttribute('role', 'status');
-    if (s.kind === 'live') acts.append(this.button('Mời tỷ thí', () => { this.cb.invite(s); this.close(); this.cb.notice(`Đã gửi lời mời tới ${s.name}`, 'info'); }, 'btn'), this.button('Rủ vào bí cảnh', () => { this.cb.invite(s, true); this.close(); this.cb.notice(`Đã rủ ${s.name} vào bí cảnh`, 'info'); }, 'btn'));
+    const law = h('div', 'chips law');
+    if (s.kind === 'live') {
+      const pick = (r: Rule): void => { this.law = r; law.replaceChildren(h('span', '', lineup()), ...CALL_RULES.map((c) => { const b = this.button(`${c.secs / 60} phút, hạ ${c.goal}`, () => pick(c), ''); b.setAttribute('aria-pressed', String(c === r)); return b; })); };
+      pick(this.law);
+    }
+    if (s.kind === 'live') acts.append(this.button('Mời tỷ thí', () => { this.cb.invite(s, false, this.law); this.close(); this.cb.notice(`Đã gửi lời mời tới ${s.name}`, 'info'); }, 'btn'), this.button('Rủ vào bí cảnh', () => { this.cb.invite(s, true); this.close(); this.cb.notice(`Đã rủ ${s.name} vào bí cảnh`, 'info'); }, 'btn'));
     const home = c.home;
     if (home) { const known = friends.has(home); acts.append(this.button('Thăm động phủ', () => { this.close(); this.cb.visit(home); }, 'btn'), this.button(known ? 'Bỏ kết bạn' : 'Kết bạn', () => { friends.set(home, s.name, !known); this.renderCard(s); }, 'btn')); }
     const me = home ? this.cb.me() : null;
@@ -176,7 +187,7 @@ export class TownUI {
       }, 'btn'));
     }
     acts.append(this.button('Đóng', () => this.close(), 'btn'));
-    panel.append(head, seal, chart, roots, dl, ...(ties ? [h('p', 'talents bonds', ties)] : []), tal, ...(s.line ? [h('p', 'motto', `“${s.line}”`)] : []), acts, note);
+    panel.append(head, seal, chart, roots, dl, ...(ties ? [h('p', 'talents bonds', ties)] : []), tal, ...(s.line ? [h('p', 'motto', `“${s.line}”`)] : []), ...(s.kind === 'live' ? [law] : []), acts, note);
     this.root.replaceChildren(panel);
   }
 }
