@@ -10,7 +10,7 @@ const enter = async (page, room) => { await state(page, 'title', 30000); await p
 const near = { thuong: 2.6, trong: 2.2, song: 1.8, cung: 5, truong: 5, phi: 3.5 };
 const KEYS = [['attack', '', 1], ['wave', '', 1], ['dash', '', 1], ['swords', '', 1], ['wave', 'KeyW', 1], ['wave', 'KeyS', 0.8], ['wave', 'KeyA', 0.8]];
 const one = async (k) => {
-  const opt = { width: 640, height: 360 }, A = await open({ ...opt, save: save(HERO[k]) }), B = await open({ ...opt, save: save(0) }), a = A.page, b = B.page, room = `v${k}${Date.now().toString(36)}`.slice(0, 12);
+  const opt = { width: 640, height: 360 }, A = await open({ ...opt, save: save(HERO[k]) }), B = await open({ ...opt, save: save(0) }), a = A.page, b = B.page, room = `v${k.slice(0, 3)}${Date.now().toString(36).slice(-6)}${Math.floor(Math.random() * 36).toString(36)}`;
   try {
     await enter(a, room); await enter(b, room);
     await Promise.all([a, b].map((p) => p.waitForFunction(() => [...(__game.duel?.foes.values() ?? [])].some((f) => f.alive) && ['free', 'play'].includes(__game.duel?.phase), null, { timeout: 30000 })));
