@@ -36,7 +36,7 @@ const stages = [
   [['mobile', 'mobile.mjs', 'bocuc']],
   [['daotu', 'daotu.mjs'], ['so', 'so.mjs'], ['cave', 'cave.mjs', 'mot'], ['feel', 'feel.mjs'], ['camera', 'camera.mjs'], ['gocnhin', 'gocnhin.mjs']],
   // Cần npm run pk đang chạy nên chỉ chạy khi gọi đích danh
-  ...(only.includes('pk') ? [[['pk', 'pk.mjs', 'danh'], ['pk', 'pk.mjs', 'mang']], [['pk', 'pkarms.mjs']], [['pk', 'pkarms.mjs', 'q']], [['pk', 'pkarms.mjs', 'ne']], [['pk', 'chieuq.mjs', 'doi']], [['pk', 'vodai.mjs']], [['pk', 'vando.mjs']]] : []),
+  ...(only.includes('pk') ? [[['pk', 'pk.mjs', 'danh'], ['pk', 'pk.mjs', 'mang']], [['pk', 'pkarms.mjs']], [['pk', 'pktrung.mjs']], [['pk', 'pkarms.mjs', 'q']], [['pk', 'pkarms.mjs', 'ne']], [['pk', 'chieuq.mjs', 'doi']], [['pk', 'vodai.mjs']], [['pk', 'vando.mjs']]] : []),
   ...(only.includes('town') ? [[['town', 'town.mjs', 'gap'], ['town', 'town.mjs', 'noi'], ['town', 'town.mjs', 'ru'], ['town', 'town.mjs', 'dau']]] : []),
   ...(only.includes('nha') ? [[['nha', 'nha.mjs']]] : []),
   ...(only.includes('quanhe') ? [[['quanhe', 'quanhe.mjs', 'tong'], ['quanhe', 'quanhe.mjs', 'doi'], ['quanhe', 'quanhe.mjs', 'man']]] : []),

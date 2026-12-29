@@ -9,6 +9,9 @@ export const PK = {
   /** Mọi người vào võ đài cùng cảnh giới và cùng số tầng tu luyện để không ai hơn ai nhờ cày. */
   realm: 2, upgrades: 4, damage: 0.42, execute: 1.9, maxHit: 0.45, maxReflect: 0.1,
   /** Một người không thể lấy quá chừng này máu của mình trong một loạt đòn; hồi lại theo giây. */
+  /** Vừa trúng một đòn thì đòn kế tiếp vẫn trúng, chỉ nhẹ còn chừng này. Đòn sau nặng hơn đòn trước thì ăn phần chênh. */ graze: 0.2,
+  /** Đang khóa mục tiêu mà đuổi theo thì chạy nhanh hơn chừng này, không thì hai người cùng tốc độ, chẳng ai đuổi kịp ai. */ hunt: 1.15,
+  /** Nhát chém bám theo người đang chạy: tốc độ lướt theo, quãng thêm tối đa mỗi nhát, và xa hơn within thì thôi. grip: nới thân người ta ra để bù độ trễ của đường truyền. */ cling: { speed: 9, far: 1.9, within: 3.6 }, grip: 0.2,
   burst: 0.85, burstRegen: 0.5, respawn: 3, guard: 2.2, hitsPerSecond: 30, reach: 22,
   /** Giữ chỗ: làm mới dấu giờ mỗi seatBeat ms, quá seatLost ms không làm mới thì người khác được dọn (luật máy chủ: 60 giây). */
   seatBeat: 20000, seatLost: 70000,

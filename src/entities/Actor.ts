@@ -18,6 +18,7 @@ export interface ActiveAttack {
   hit: Set<Actor>;
   fired: boolean;
   lunged: number;
+  /** Quãng đã lướt thêm để bám người thật đang chạy (Player.cling). */ clung?: number;
   hands: ('R' | 'L')[];
 }
 const GRAVITY = 20;

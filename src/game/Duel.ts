@@ -305,7 +305,7 @@ export class Duel extends Mirror {
     const { player, combat, events, engine } = this.ctx;
     if (m.k === 'o') { if (this.claim(this.owed, foe.slot, 4000)) this.result(foe, OUTCOMES[m.outcome], m.damage, m.crit === 1, m.dead === 1); return; }
     if (!player.alive || this.truce || foe.distTo(player.pos) > PK.reach) return;
-    if (m.k === 'r' && (player.invuln > 0 || !this.claim(this.struck, foe.slot, 2500))) return;
+    if (m.k === 'r' && (player.invuln > 0 || player.sore > 0 || !this.claim(this.struck, foe.slot, 2500))) return;
     const before = player.hp + player.shield;
     let out: HitOutcome = 'hit';
     if (m.k === 'h') out = this.strike(foe, m);
@@ -322,13 +322,17 @@ export class Duel extends Mirror {
     if (dead) events.emit('notice', { text: `${foe.name} đã hạ bạn`, tone: 'warn' });
     this.link.mail(foe.slot, { k: 'o', t: performance.now(), outcome: OUTCOMES.indexOf(out), damage: Math.max(0, before - player.hp - player.shield), crit: m.k === 'x' || (m.k === 'h' && m.crit === 1) ? 1 : 0, dead: dead ? 1 : 0 });
   }
+  /** Đòn nặng nhất vừa trúng trong lúc còn đau. */ private felt = 0;
   private strike(foe: RemoteFoe, m: NetHit): HitOutcome {
-    const { player, combat } = this.ctx, spec: StrikeSpec = { id: 'net', kind: KINDS[m.kind], damage: m.mul, posture: m.posture, knockback: m.knock, hitStop: 0.05, ranged: m.ranged === 1 };
+    const { player, combat } = this.ctx, sore = player.sore > 0, mul = sore ? Math.max(m.mul * PK.graze, m.mul - this.felt) : m.mul;
+    if (!sore) this.felt = 0;
+    const spec: StrikeSpec = { id: 'net', kind: KINDS[m.kind], damage: mul, posture: sore ? m.posture * PK.graze : m.posture, knockback: sore ? 0 : m.knock, hitStop: 0.05, ranged: m.ranged === 1 };
     foe.attackPower = m.attack;
     this.applying = true;
     // Chặn trần để một gói tin lạ không thể kết liễu ngay
-    const cap = Math.max(0, Math.min(player.maxHp * PK.maxHit, player.maxHp * PK.burst - (this.taken.get(foe.slot) ?? 0))) / Math.max(1, m.attack), out = combat.strike(foe, player, spec, Math.min(m.mul * PK.damage, cap), player.center(this.tmp), ELEMENTS[m.element]);
+    const cap = Math.max(0, Math.min(player.maxHp * PK.maxHit, player.maxHp * PK.burst - (this.taken.get(foe.slot) ?? 0))) / Math.max(1, m.attack), out = combat.strike(foe, player, spec, Math.min(mul * PK.damage, cap), player.center(this.tmp), ELEMENTS[m.element]);
     this.applying = false;
+    if (out === 'hit') this.felt = Math.max(this.felt, m.mul);
     if (m.chill && out === 'hit') this.slowT = 1.2;
     return out;
   }

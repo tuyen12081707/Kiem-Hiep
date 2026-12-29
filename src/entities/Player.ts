@@ -14,6 +14,7 @@ import { SLOTS, type Action } from '../engine/InputManager';
 import type { Progress } from '../engine/SaveStore';
 import { JADE } from '../fx/VfxSystem';
 import type { GameContext } from '../game/context';
+import { PK } from '../net/wire';
 import { Actor } from './Actor';
 import { defaultAvatar, type Avatar } from './Avatar';
 import { ensureModel, hasModel } from './CharacterModels';
@@ -203,7 +204,7 @@ export class Player extends Actor {
     this.alive = true;
     this.state = 'free';
     this.attack = null;
-    this.brokenT = this.hurtT = this.invuln = this.posture = 0;
+    this.brokenT = this.hurtT = this.invuln = this.sore = this.posture = 0;
     this.restock();
     this.stow();
     this.velocity.set(0, 0);
@@ -313,12 +314,35 @@ export class Player extends Actor {
   }
   /** Bá thể của trọng khí: đang vung thì đòn thường không làm khựng. */
   private get solid(): boolean { return this.arms.id === 'trong' && (this.attack !== null || this.ctx.skills.arms.ramming); }
+  /** Tỷ thí: còn đau vì đòn vừa trúng, giây. */
+  sore = 0;
+  /** Người đang bị mình khóa trong trận tỷ thí. */
+  private get prey(): Actor | null { const { duel, lockTarget } = this.ctx; return duel && lockTarget?.alive && lockTarget.remote ? lockTarget : null; }
+  private get hunting(): boolean {
+    const { prey, wish } = this;
+    if (!prey || this.arms.shots || wish.lengthSq() < 0.01) return false;
+    const d = this.distTo(prey.pos);
+    return d > 2.2 && d < 14 && Math.abs(wrapAngle(this.yawTo(prey.pos) - Math.atan2(wish.x, wish.y))) < 0.9;
+  }
+  /** Người thật không đứng yên chờ chém: nhát cận chiến xoay và lướt theo người ta cho tới lúc lưỡi kiếm quét xong. */
+  private cling(dt: number): void {
+    const a = this.attack, { prey } = this, c = PK.cling;
+    if (!a || !prey || a.phase === 'recovery' || !a.def.lunge || a.def.aoe || a.def.projectile || this.arms.shots || a.def.id === 'execute') return;
+    const d = this.distTo(prey.pos), gap = this.radius + prey.radius + this.arms.gap;
+    if (d > c.within + this.arms.gap) return;
+    this.turnTo(this.yawTo(prey.pos), PLAYER.turn, dt);
+    const step = Math.min(d - gap, c.speed * dt, c.far - (a.clung ?? 0));
+    if (step <= 0 || !this.grounded) return;
+    a.clung = (a.clung ?? 0) + step;
+    this.moveBy(Math.sin(this.yaw) * step, Math.cos(this.yaw) * step);
+  }
   /** Đòn vừa rồi có vật chặn thay, không bị khựng. */
   private spared = false;
   onHurt(_from: THREE.Vector3, _damage: number, heavy: boolean): void {
     if (this.spared) { this.spared = false; return; }
-    this.invuln = Math.max(this.invuln, COMBAT.hurtInvuln);
-    this.ctx.sound('hurt');
+    // Tỷ thí: đòn dồn dập vẫn trúng nhưng nhẹ tay và không làm khựng thêm (Duel.strike), để người đánh không thấy đòn mình cứ trượt
+    if (this.ctx.duel) { this.ctx.sound('hurt'); if (this.sore > 0) return; this.sore = COMBAT.hurtInvuln; }
+    else { this.invuln = Math.max(this.invuln, COMBAT.hurtInvuln); this.ctx.sound('hurt'); }
     if ((this.armor || this.solid || (this.mods.steady > 0 && this.attack)) && !heavy) return;
     this.interrupt();
     this.hurtT = COMBAT.hurtTime * (heavy ? 1.35 : 1);
@@ -452,6 +476,7 @@ export class Player extends Actor {
   update(dt: number): void {
     const { input, cam, skills } = this.ctx;
     this.invuln = Math.max(0, this.invuln - dt);
+    this.sore = Math.max(0, this.sore - dt);
     this.evadeCd = Math.max(0, this.evadeCd - dt);
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.hurtT = Math.max(0, this.hurtT - dt);
@@ -591,7 +616,8 @@ export class Player extends Actor {
     const drift = !stunned && this.attack !== null && this.attack.def.id.startsWith('combo');
     const max = drift ? PLAYER.run * CANCEL.attackDrift : !free ? 0 : flying ? (input.isHeld('sprint') ? ART.fly.boost : ART.fly.speed) : this.guarding || this.state === 'drink' ? PLAYER.walk : sprint ? PLAYER.sprint : PLAYER.run;
     const k = flying ? 3.2 : this.grounded ? PLAYER.accel : PLAYER.airAccel;
-    const pace = max * (1 + this.mods.move) * (this.ctx.duel?.stride ?? 1);
+    const pace = max * (1 + this.mods.move) * (this.ctx.duel?.stride ?? 1) * (this.hunting ? PK.hunt : 1);
+    this.cling(dt);
     this.velocity.x = damp(this.velocity.x, this.wish.x * pace, k, dt);
     this.velocity.y = damp(this.velocity.y, this.wish.y * pace, k, dt);
     const speed = this.velocity.length();

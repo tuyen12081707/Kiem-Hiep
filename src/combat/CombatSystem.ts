@@ -38,7 +38,7 @@ export class CombatSystem {
       const y0 = f.pos.y + f.liftY + 0.15, y1 = f.pos.y + f.liftY + f.height * 0.92;
       for (const h of atk.hands) {
         const s = a.blades[h];
-        if (!sweptBladeHits(s.b0, s.t0, s.b1, s.t1, atk.def.bladeRadius, f.pos.x, f.pos.z, y0, y1, f.radius)) continue;
+        if (!sweptBladeHits(s.b0, s.t0, s.b1, s.t1, atk.def.bladeRadius, f.pos.x, f.pos.z, y0, y1, f.radius + (f.remote ? PK.grip : 0))) continue;
         // Không cho chém xuyên qua tường hay tượng
         if (!this.ctx.collision.lineClear(a.pos.x, a.pos.z, f.pos.x, f.pos.z)) break;
         atk.hit.add(f);

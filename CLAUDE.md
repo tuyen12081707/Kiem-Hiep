@@ -26,6 +26,7 @@ Kẻ địch cũng dùng mẫu làm sẵn: `ready_bandit`, `ready_archer`, `read
 | `node tools/harness/vando.mjs [chinh\|rac\|man]` | Trận tỷ thí có giờ: đếm ngược, mốc hạ, hết giờ, Nhất Kiếm, đổi chủ phòng, thẻ rác, bố cục. Cần `npm run pk`. Mỗi lần chạy nạp `database.rules.json` vào máy giả lập |
 | `node tools/harness/vodai.mjs [mep\|chon\|doi\|ban\|man]` | Không ai rơi khỏi sân, chọn và đổi người xuất chiến, bảng kết quả, bố cục. Cần `npm run pk` |
 | `node tools/harness/pkarms.mjs [cung]` | Tỷ thí bằng từng binh khí: mọi chiêu trúng được người thật và không hạ gục ngay. Cần `npm run pk` |
+| `node tools/harness/pktrung.mjs [cung]` | Tỷ lệ đánh trúng người thật đang đứng, lách, chạy, qua đường truyền trễ. Cần `npm run pk` |
 | `npm run harness so` | Sổ tu sĩ: ghi đá, chống sửa số, mất mạng gửi bù, đổi máy |
 | `npm run harness town` | Tiên Thành: gặp nhau, chat, chặn, mời tỷ thí. Cần `npm run pk` |
 | `npm run harness cave` | Bí Cảnh một người, và ba trình duyệt đi chung (`doi`, cần `npm run pk`) |
@@ -435,6 +436,7 @@ Dữ liệu thuần ở `core/build.ts`: 4 con đường (kiếm, pháp, thể, 
 - `Duel.admit` dựng mỗi nhịp một nhân vật, vì dựng `RemoteFoe` khá nặng.
 - `LIVE` trong `link.ts` để trống thì nút Tỷ Thí ẩn ở bản build. Gói Spark giới hạn 100 kết nối cùng lúc.
 - Link mời: `?phong=mã`.
+- **Đánh trúng khi tỷ thí** (số ở `PK`): trúng đòn không cho miễn thương mà đặt `Player.sore`, đòn tới trong lúc đó vẫn trúng nhưng còn `graze` và không khựng thêm. Nhát cận chiến lướt theo người đang khóa (`Player.cling`), chạy đuổi nhanh hơn `hunt`. Né, hồi sinh vẫn là `invuln`.
 - **Trận có giờ:** luật thuần ở `core/bout.ts`, thẻ trận ở `pk/<phòng>/meta`. Chỉ chủ phòng (`meta.h`) ghi được; chủ phòng đi thì người ngồi chỗ nhỏ nhất nhận. Mọi máy tự tính giai đoạn từ thẻ và giờ máy chủ (`link.now()`), đừng dùng đồng hồ máy. Thể lệ chỉ đổi được giữa hai trận. Máy chủ chưa có luật mới thì `Duel.phase` là `free`, đánh không giờ như trước.
 - `flags` trong gói trạng thái: `FLAG.out` (đứng ngoài xem), `FLAG.ready` (muốn đấu lại), từ bit `TAG_BIT` trở lên là số hiệu trận. Cờ mới phải nằm dưới `TAG_BIT`.
 - **Kết giới:** `collision.ring` (bán kính 17) giữ người trong sân, `fx/ArenaWall.ts` vẽ. Đừng nới: mép sân từ 17,2 trở ra có chỗ sụp gần 6 m. Hình người khác đi qua `RemoteFoe.footing` nên không thấp hơn mặt đất.
